@@ -528,6 +528,8 @@ Frontend terminal:
 Set-Location .\frontend
 npm run dev
 ```
+Copy-Item .env.example .env
+notepad .env
 
 Open `http://127.0.0.1:5173`. The API documentation is at
 `http://127.0.0.1:8000/docs`.
