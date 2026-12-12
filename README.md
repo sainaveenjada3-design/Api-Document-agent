@@ -1,0 +1,647 @@
+# API Document Agent
+
+API Document Agent ingests API reference material, creates a searchable local
+vector index, and answers questions using retrieval-augmented generation (RAG).
+It includes a React web interface, a FastAPI backend, a command-line runner,
+LangChain document and model integrations, and a LangGraph workflow.
+
+This guide covers setup, how each component works, how to run it, configuration,
+API routes, file formats, tests, and current limitations.
+
+## 1. What the application does
+
+The application has three main user workflows:
+
+1. **Ingest documentation:** read documents from a local folder, browser upload,
+   or an Amazon S3 bucket/prefix.
+2. **Ask questions:** find relevant document passages using FAISS similarity
+   search and have an LLM compose an answer grounded in those passages.
+3. **Download or convert a document:** keep a supported document in its original
+   format, or convert its extracted text to PDF or DOCX.
+
+Supported input file extensions:
+
+| Format | Extensions | Text extraction |
+| --- | --- | --- |
+| PDF | `.pdf` | Extracts selectable page text |
+| Microsoft Word | `.docx` | Extracts paragraphs and table text |
+| Markdown | `.md`, `.markdown` | Reads UTF-8 text |
+| JSON | `.json` | Parses and pretty-prints JSON |
+| YAML | `.yaml`, `.yml` | Parses and formats YAML |
+| Plain text | `.txt` | Reads UTF-8 text |
+
+OpenAPI files are supported when saved as JSON or YAML. They are treated as
+document text: the application does not validate the OpenAPI schema or execute
+API requests.
+
+## 2. How the pieces fit together
+
+```text
+Browser (React + Vite) -----------------------------+
+  upload files / select S3 / ask / export            |
+                                                     v
+CLI (main.py) ---> LangGraph workflow <--- FastAPI (api_document_agent.api)
+                         |
+          +--------------+-----------------+
+          |                                |
+   Local folder or S3                 Query agent
+          |                                |
+   Parse document text             RAG retrieval tool
+          |                                |
+   Split into overlapping chunks           |
+          |                                |
+   OpenAI embeddings <-----> FAISS index <-+
+          |
+     Persisted on disk
+```
+
+The browser does not call OpenAI directly. The FastAPI backend reads the API key
+from its process environment or the root `.env` file and makes model and
+embedding requests on the server side.
+
+## 3. Technology overview
+
+- **React and TypeScript:** the browser interface in `frontend/`.
+- **Vite:** frontend development server and production bundler.
+- **FastAPI and Uvicorn:** HTTP API that connects the browser to the Python
+  application.
+- **LangGraph:** routes ingest, question, and download operations through graph
+  nodes.
+- **LangChain:** document representation, text splitting, embeddings, vector
+  store integration, and agent tools.
+- **LangGraph ReAct agent:** decides when to call the retrieval tool while
+  answering a question.
+- **OpenAI:** supplies chat completions and text embeddings. You provide the API
+  key.
+- **FAISS:** local vector similarity index and document store.
+- **boto3:** reads documents from Amazon S3 using the usual AWS credential
+  chain.
+- **pypdf, python-docx, PyYAML, and Python's JSON library:** parse source files.
+- **ReportLab and python-docx:** create PDF and DOCX exports.
+
+## 4. Requirements
+
+- Python 3.10 or later (the project has been run with Python 3.13).
+- Node.js 18 or later and npm (Node 22 is recommended for current Vite releases).
+- An OpenAI API key for embedding and question-answering operations.
+- AWS credentials and permissions only if you use S3.
+
+## 5. Install and configure
+
+Run these commands from the repository root in PowerShell:
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+If `.venv` already exists, activate it and install the requirements instead of
+creating it again. If `.env` already exists, do not overwrite it with the copy
+command.
+
+Open the root `.env` file and set:
+
+```dotenv
+OPENAI_API_KEY=your-real-key
+OPENAI_MODEL=gpt-4o-mini
+OPENAI_EMBEDDING_MODEL=text-embedding-3-small
+```
+
+Do not put a real key in `.env.example`, source code, or a commit. `.env` is
+ignored by Git. If a key has been exposed in a shared file or repository, revoke
+it with its provider and create a replacement.
+
+### AWS credentials for S3
+
+The backend uses boto3's normal AWS credential chain. For development, an AWS
+profile or environment variables can be used. For example, in the same
+PowerShell session that starts the backend:
+
+```powershell
+$env:AWS_PROFILE = "my-profile"
+$env:AWS_DEFAULT_REGION = "us-east-1"
+```
+
+Alternatively configure AWS credentials using AWS CLI. In production, prefer
+an IAM role instead of long-lived access keys. The identity needs permission to
+list the selected bucket and read the selected objects (`s3:ListBucket` and
+`s3:GetObject`).
+
+## 6. Run the web application
+
+Install the JavaScript dependencies once:
+
+```powershell
+Set-Location .\frontend
+npm ci
+Set-Location ..
+```
+
+Run the backend and frontend in **two separate terminals**, both opened at the
+repository root.
+
+### Terminal 1: FastAPI backend
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m uvicorn api_document_agent.api:app --reload --host 127.0.0.1 --port 8000
+```
+
+The API is available at `http://127.0.0.1:8000`. Interactive API documentation
+is at `http://127.0.0.1:8000/docs`.
+
+### Terminal 2: React development server
+
+```powershell
+Set-Location .\frontend
+npm run dev
+```
+
+Open the local URL printed by Vite (normally `http://127.0.0.1:5173`). Keep both
+terminals running while using the app.
+
+### Browser workflow
+
+1. Use **Upload files** to select one or more local documents, or choose **Amazon
+   S3** and enter a bucket and optional prefix.
+2. Click **Add to knowledge base**. The backend parses and embeds the documents
+   and reports the number of documents and searchable chunks.
+3. Ask a question in the chat. The answer is generated from the current FAISS
+   index.
+4. To convert a local document, choose it under **Export a document**, select
+   PDF or DOCX, and click **Export**.
+
+The browser upload endpoint allows up to 20 files per request and 20 MB per file.
+S3 ingestion uses credentials configured for the backend, not credentials
+entered in the browser.
+
+## 7. Run from the command line
+
+Activate the virtual environment and run commands at the repository root:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+### Ingest a local folder
+
+Local ingestion walks the folder recursively and reads supported files:
+
+```powershell
+python main.py ingest --source local --folder .\data
+```
+
+The folder must exist and contain at least one supported document. The CLI
+default folder is `data`.
+
+### Ingest from S3
+
+```powershell
+python main.py ingest --source s3 --bucket my-api-docs --prefix openapi/
+```
+
+The prefix is optional. Only supported file extensions are downloaded and
+ingested.
+
+### Ask questions
+
+Ingest first, then query the index:
+
+```powershell
+python main.py query "How do I authenticate requests?"
+python main.py query "What parameters does GET /v1/users support?"
+python main.py query "What errors can POST /v1/orders return?"
+```
+
+The same questions can be submitted from the browser chat. If there is no
+existing index, the query reports that ingestion must be run first.
+
+### Download or convert a document
+
+The CLI can read a local file or an S3 object using the `s3://bucket/key` form:
+
+```powershell
+python main.py download --input .\data\openapi.yaml --output .\downloads\openapi --format pdf
+python main.py download --input s3://my-api-docs/openapi/spec.json --output .\downloads\spec.docx --format docx
+python main.py download --input .\data\guide.docx --output .\downloads\guide-copy --format original
+```
+
+`--format` accepts `original`, `pdf`, or `docx`. When converting, the application
+adds or replaces the output extension as appropriate and creates the destination
+folder if needed.
+
+## 8. Ingestion and parsing flow
+
+The ingestion branch of the LangGraph workflow runs these nodes in order:
+
+### `load_documents`
+
+- For `source_type="local"`, recursively finds supported files below the
+  selected folder.
+- For `source_type="s3"`, lists objects under a bucket/prefix and downloads
+  supported files.
+- Each loaded item contains the filename, original source identifier, and file
+  bytes.
+- Browser uploads are written to a temporary directory, ingested, and removed
+  after the request. The generated index remains on disk.
+
+### `parse_documents`
+
+The parser returns a LangChain `Document` for each input. A document contains
+extracted `page_content` and metadata such as its source and filename.
+
+- PDF: extracts text page by page. Image-only/scanned PDFs need OCR, which is not
+  included.
+- DOCX: extracts paragraphs and table rows/cells.
+- JSON/YAML: parses and serializes the data as readable text.
+- Markdown/TXT: reads UTF-8 text.
+
+Malformed input, unsupported formats, or files with no extractable text produce
+an error rather than silently becoming searchable documents.
+
+### `embed_documents`
+
+1. `RecursiveCharacterTextSplitter` splits each document into chunks up to 1,200
+   characters, with 200 characters of overlap. Start-index metadata is kept.
+2. The configured OpenAI embedding model turns each chunk into a vector.
+3. FAISS stores the vectors alongside the LangChain document contents and
+   metadata.
+4. The index is saved in `vector_store/` by default.
+
+The vector index is local to this application. Ingestion replaces the index
+with the newly selected source set; it is not incremental and does not append to
+the previous index. Use the same embedding model when ingesting and querying an
+index.
+
+## 9. Question-answering and RAG flow
+
+RAG means **retrieval-augmented generation**: retrieve relevant source passages
+first, then ask a language model to form an answer using that context.
+
+The question branch proceeds as follows:
+
+1. The `query_agent` node checks that `OPENAI_API_KEY` exists and creates the
+   configured chat model with temperature 0.
+2. A LangGraph ReAct agent receives the question and a system prompt requiring
+   it to retrieve evidence, cite source filenames when possible, and avoid
+   inventing undocumented behavior.
+3. The agent calls `rag_query_tool`.
+4. The retrieval tool embeds the question using the configured embedding model
+   and asks FAISS for the five most similar chunks.
+5. Retrieved passages are labeled with their source filename and returned to the
+   agent.
+6. The agent forms the final answer. The UI displays the answer in the
+   conversation.
+
+The answer depends on the quality and coverage of the ingested documents and
+the retrieved passages. Check important API behavior against the cited source.
+Chat history is held in the current browser page; it is not a persistent
+conversation database.
+
+## 10. LangGraph workflow
+
+`api_document_agent/graph.py` constructs a compiled `StateGraph`. Each call
+provides an `operation` and the fields needed by that operation. The start
+router selects one path:
+
+```text
+START
+  ├─ operation=ingest   → load_documents → parse_documents → embed_documents → END
+  ├─ operation=query    → query_agent → END
+  └─ operation=download → download_document → END
+```
+
+The graph state is a typed dictionary defined in
+`api_document_agent/models.py`. Nodes return updates to the state, such as
+loaded sources, parsed documents, chunk counts, answers, or output paths.
+
+The chat agent only receives `rag_query_tool` as its ReAct tool. Local/S3
+loading and file downloading are graph nodes and are also exposed as LangChain
+tools in `api_document_agent/tools.py` for reuse; the chat agent does not
+autonomously choose an S3 source or a download action.
+
+## 11. HTTP API reference
+
+The interactive OpenAPI page at `/docs` is the authoritative live schema. Main
+routes:
+
+| Method and route | Input | Result |
+| --- | --- | --- |
+| `GET /api/health` | None | `{"ok": true, "indexed": true/false}` |
+| `POST /api/ingest/upload` | Multipart `files` (one or more) | Document and chunk counts |
+| `POST /api/ingest/s3` | JSON `{"bucket": "...", "prefix": "..."}` | Document and chunk counts |
+| `POST /api/query` | JSON `{"question": "..."}` | `{"answer": "..."}` |
+| `POST /api/documents/convert` | Multipart `file` and `output_format` | Downloadable file response |
+
+Example question request:
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/api/query `
+  -H "Content-Type: application/json" `
+  -d '{"question":"How does authentication work?"}'
+```
+
+The web server allows browser requests from the local Vite development origins
+`http://localhost:5173` and `http://127.0.0.1:5173`.
+
+## 12. Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | None | Required for embedding and question-answering requests |
+| `OPENAI_MODEL` | `gpt-4o-mini` | Chat model |
+| `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | Used for document and query vectors |
+| `VECTOR_STORE_PATH` | `vector_store` | Local FAISS persistence directory; set in the backend process environment before startup |
+| `AWS_PROFILE` | boto3 default | Optional AWS profile |
+| `AWS_DEFAULT_REGION` | AWS/boto3 default | Optional AWS region |
+
+The root `.env.example` documents the OpenAI and optional AWS variables. Keep
+actual credentials in `.env` or your machine's credential manager, never in the
+example file. Set `VECTOR_STORE_PATH` in the shell that launches the app so it
+is present when the Python module initializes.
+
+## 13. Project file map
+
+```text
+.
+├── api_document_agent/
+│   ├── api.py             FastAPI endpoints for the React app
+│   ├── conversion.py      Local/S3 input resolution and PDF/DOCX conversion
+│   ├── graph.py           LangGraph state machine and ReAct query agent
+│   ├── loaders.py         Local folder and S3 loaders
+│   ├── models.py          SourceFile and graph state types
+│   ├── parsing.py         PDF, DOCX, Markdown, JSON, YAML and TXT parsing
+│   ├── tools.py           LangChain loader, RAG and download tools
+│   └── vector_store.py    Chunking, OpenAI embeddings, FAISS persistence/search
+├── frontend/
+│   ├── src/
+│   │   ├── api.ts         Browser HTTP client
+│   │   ├── App.tsx        Main upload, chat, and export interface
+│   │   ├── main.tsx       React entry point
+│   │   └── styles.css     Layout and responsive styling
+│   ├── package.json       Frontend scripts and dependencies
+│   ├── package-lock.json  Reproducible npm dependency versions
+│   └── vite.config.ts    Vite development server configuration
+├── tests/                 Python unit and HTTP API tests
+├── .env.example           Safe configuration template
+├── main.py                Command-line entry point
+└── requirements.txt       Python dependencies
+```
+
+Runtime-generated FAISS files are written to `vector_store/` (or the configured
+path). The frontend's production build is written to `frontend/dist/`.
+
+## 14. Export and conversion behavior
+
+For conversion, the application extracts document text and writes it as a new
+PDF or DOCX. This is a text conversion, not a layout-preserving office/PDF
+conversion:
+
+- Images, original page layout, styling, and some rich formatting are not
+  preserved.
+- DOCX tables are flattened to text for parsing.
+- PDF files with no text layer cannot be parsed without OCR.
+- If the source already has the requested format, its bytes are copied as-is.
+
+The browser export UI converts a file selected in the browser. The CLI can also
+download or convert an S3 object.
+
+## 15. Security and deployment notes
+
+- This app is designed for local development. The API has no user
+  authentication or authorization.
+- Keep the backend bound to `127.0.0.1` for local use. Do not expose it directly
+  to the internet or a shared network without adding authentication, HTTPS,
+  request limits, and appropriate access controls.
+- The API key remains on the backend, but prompts and document text used for
+  embeddings/answers are sent to the configured OpenAI service.
+- S3 requests use the backend's AWS identity and permissions.
+- FAISS's local docstore uses pickle deserialization. Only load an index created
+  and stored by this application in a trusted directory.
+- Browser uploads are restricted by file extension and size, but the service is
+  not a substitute for malware scanning or a multi-tenant upload service.
+- The vector store is shared by this running app; there are no per-user indexes
+  or access boundaries.
+
+## 16. Tests and production build
+
+Run the Python tests from the repository root:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m unittest discover -s tests -v
+```
+
+Build and type-check the frontend:
+
+```powershell
+Set-Location .\frontend
+npm ci
+npm run build
+```
+
+The Python tests cover document parsing, PDF/DOCX conversion, graph download
+routing, health checks, and HTTP conversion responses. Live OpenAI and S3 calls
+are not required by the test suite.
+
+## 17. Troubleshooting
+
+### `OPENAI_API_KEY is missing`
+
+Create the root `.env` from `.env.example`, add a valid key, then restart the
+backend. The key must be available to the backend process.
+
+### The browser says it cannot reach the API
+
+Check that the backend is running at `http://127.0.0.1:8000` and that the browser
+is using the local Vite origin. Check backend terminal output for Python
+exceptions. If using a custom frontend URL, update the API CORS allowed origins
+in `api_document_agent/api.py`.
+
+### The index is missing
+
+Ingest at least one valid document first. The default index path is `vector_store`
+relative to the backend's current working directory. To use a different
+location, set `VECTOR_STORE_PATH` in the backend shell before starting it.
+
+### A PDF produces no text
+
+The current parser extracts selectable text only. Image scans need OCR before
+they can be searched.
+
+### An S3 request is denied
+
+Confirm the bucket, prefix, AWS profile/region, and IAM permissions. The backend
+needs to list the bucket and read the selected object keys.
+
+### An upload is rejected
+
+Confirm the file uses a supported extension, is not empty, and is at most 20 MB.
+The browser upload endpoint accepts no more than 20 files in one request.
+
+### Answers are incomplete or not grounded
+
+Verify that the relevant document was ingested, ask a narrower question, and
+check the source passages. Ingestion replaces the existing index, so include
+all documents you need in each ingestion run.
+
+## 18. Command reference
+
+Run Python commands from the repository root unless a command explicitly changes
+to `frontend`.
+
+### First-time Python setup
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+Add your real `OPENAI_API_KEY` to `.env` before ingesting or asking questions.
+
+### First-time frontend setup
+
+```powershell
+Set-Location .\frontend
+npm ci
+Set-Location ..
+```
+
+### Start the app
+
+Run these in **two separate terminals** from the project root.
+
+Backend terminal:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m uvicorn api_document_agent.api:app --reload --host 127.0.0.1 --port 8000
+```
+
+Frontend terminal:
+
+```powershell
+Set-Location .\frontend
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`. The API documentation is at
+`http://127.0.0.1:8000/docs`.
+
+### Ingest documentation with the CLI
+
+Local `data` folder:
+
+```powershell
+python main.py ingest --source local
+```
+
+Choose another local folder:
+
+```powershell
+python main.py ingest --source local --folder "C:\Users\YourName\Documents\api-docs"
+```
+
+Ingest from S3 (configure AWS credentials first):
+
+```powershell
+python main.py ingest --source s3 --bucket my-api-docs --prefix openapi/
+```
+
+### Ask questions with the CLI
+
+```powershell
+python main.py query "How do I authenticate requests?"
+python main.py query "What parameters does GET /v1/users support?"
+python main.py query "What errors can POST /v1/orders return?"
+```
+
+### Download or convert with the CLI
+
+Convert a local document to PDF:
+
+```powershell
+python main.py download --input .\data\openapi.yaml --output .\downloads\openapi --format pdf
+```
+
+Convert an S3 document to DOCX:
+
+```powershell
+python main.py download --input s3://my-api-docs/openapi/spec.json --output .\downloads\spec.docx --format docx
+```
+
+Copy a document in its original format:
+
+```powershell
+python main.py download --input .\data\guide.docx --output .\downloads\guide-copy --format original
+```
+
+Show CLI help:
+
+```powershell
+python main.py --help
+python main.py ingest --help
+python main.py download --help
+```
+
+### Call the backend API directly
+
+Check backend and index status:
+
+```powershell
+curl.exe http://127.0.0.1:8000/api/health
+```
+
+Upload a local file to the backend for ingestion:
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/api/ingest/upload `
+  -F "files=@C:\Users\YourName\Documents\api-docs\openapi.yaml"
+```
+
+Ingest an S3 bucket prefix:
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/api/ingest/s3 `
+  -H "Content-Type: application/json" `
+  -d '{"bucket":"my-api-docs","prefix":"openapi/"}'
+```
+
+Ask a question:
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/api/query `
+  -H "Content-Type: application/json" `
+  -d '{"question":"How does authentication work?"}'
+```
+
+Convert an uploaded file to PDF:
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/api/documents/convert `
+  -F "file=@C:\Users\YourName\Documents\api-docs\guide.md" `
+  -F "output_format=pdf" `
+  -o .\downloads\guide.pdf
+```
+
+### Run checks
+
+Python tests:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m unittest discover -s tests -v
+python -m pip check
+```
+
+Frontend type-check and production build:
+
+```powershell
+Set-Location .\frontend
+npm run build
+npm audit
+```
