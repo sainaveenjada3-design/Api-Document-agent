@@ -2,10 +2,12 @@
 
 import io
 import unittest
+from unittest.mock import MagicMock, patch
 
 import httpx
-from fastapi.testclient import TestClient
+from docx import Document as DocxDocument
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from openai import APIStatusError, AuthenticationError
 from reportlab.pdfgen import canvas
 
@@ -48,6 +50,48 @@ class ApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("Unsupported document format", response.json()["detail"])
+
+    @patch("api_document_agent.api.generate_source_documentation")
+    def test_generate_documentation_returns_preview(
+        self, generate_docs: MagicMock
+    ) -> None:
+        generate_docs.return_value = "# api.py\n\n## API Surface\nGET /health"
+
+        response = self.client.post(
+            "/api/documents/generate",
+            files={"file": ("api.py", b"@app.get('/health')", "text/x-python")},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["filename"], "api.py")
+        self.assertIn("GET /health", response.json()["documentation"])
+        self.assertEqual(generate_docs.call_args.args[0].content, b"@app.get('/health')")
+
+    def test_generate_documentation_rejects_non_source_files(self) -> None:
+        response = self.client.post(
+            "/api/documents/generate",
+            files={"file": ("guide.md", b"# API", "text/markdown")},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("source-code file", response.json()["detail"])
+
+    def test_generated_document_can_be_downloaded_as_docx(self) -> None:
+        response = self.client.post(
+            "/api/documents/export",
+            json={
+                "filename": "api.py",
+                "documentation": "# API\n\n## API Surface\nGET /health",
+                "output_format": "docx",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        exported = DocxDocument(io.BytesIO(response.content))
+        self.assertIn(
+            "GET /health",
+            "\n".join(paragraph.text for paragraph in exported.paragraphs),
+        )
 
     def test_openai_authentication_error_returns_safe_configuration_message(self) -> None:
         error = AuthenticationError(

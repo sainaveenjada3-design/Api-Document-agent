@@ -2,7 +2,6 @@
 
 import shutil
 import tempfile
-import uuid
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -15,9 +14,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from api_document_agent.conversion import convert_document
+from api_document_agent.conversion import (
+    convert_document,
+    export_documentation,
+    generate_source_documentation,
+)
 from api_document_agent.graph import build_graph
-from api_document_agent.loaders import is_supported_document
+from api_document_agent.loaders import is_source_code_file, is_supported_document
 from api_document_agent.models import SourceFile
 from api_document_agent.vector_store import VECTOR_STORE_PATH
 
@@ -49,6 +52,14 @@ class QueryRequest(BaseModel):
     """User question sent to the RAG agent."""
 
     question: str = Field(min_length=1, max_length=4000)
+
+
+class DocumentationExportRequest(BaseModel):
+    """Generated documentation to export as a downloadable file."""
+
+    filename: str = Field(min_length=1, max_length=255)
+    documentation: str = Field(min_length=1, max_length=200000)
+    output_format: Literal["pdf", "docx"]
 
 
 @lru_cache(maxsize=1)
@@ -126,8 +137,14 @@ async def ingest_uploads(
             for upload in files:
                 content = await _read_upload(upload)
                 filename = Path(upload.filename or "document").name
-                safe_filename = f"{uuid.uuid4().hex}_{filename}"
-                (Path(directory) / safe_filename).write_bytes(content)
+                destination = Path(directory) / filename
+                duplicate = 2
+                while destination.exists():
+                    destination = Path(directory) / (
+                        f"{Path(filename).stem}_{duplicate}{Path(filename).suffix}"
+                    )
+                    duplicate += 1
+                destination.write_bytes(content)
 
             result = _graph().invoke(
                 {
@@ -174,6 +191,68 @@ def query_documents(request: QueryRequest) -> dict[str, str]:
         )
         return {"answer": result["answer"]}
     except Exception as error:
+        _raise_http_error(error)
+        raise AssertionError("unreachable")
+
+
+@app.post("/api/documents/generate")
+async def generate_documentation(
+    file: Annotated[UploadFile, File()],
+) -> dict[str, str]:
+    """Generate a formal documentation preview from an uploaded source-code file."""
+    try:
+        filename = Path(file.filename or "").name
+        if not is_source_code_file(filename):
+            raise HTTPException(
+                status_code=400,
+                detail="Choose a supported source-code file to generate documentation.",
+            )
+        content = await _read_upload(file)
+        documentation = generate_source_documentation(
+            SourceFile(name=filename, source=filename, content=content)
+        )
+        return {"filename": filename, "documentation": documentation}
+    except HTTPException:
+        raise
+    except Exception as error:
+        _raise_http_error(error)
+        raise AssertionError("unreachable")
+    finally:
+        await file.close()
+
+
+@app.post("/api/documents/export")
+def export_generated_document(
+    request: DocumentationExportRequest,
+) -> FileResponse:
+    """Export a generated documentation preview as PDF or DOCX."""
+    temporary_directory = tempfile.mkdtemp(prefix="api-agent-export-")
+    try:
+        filename = Path(request.filename).name
+        output_path = export_documentation(
+            request.documentation,
+            str(Path(temporary_directory) / Path(filename).stem),
+            request.output_format,
+        )
+        return FileResponse(
+            path=output_path,
+            filename=f"{Path(filename).stem}.{request.output_format}",
+            media_type={
+                "pdf": "application/pdf",
+                "docx": (
+                    "application/vnd.openxmlformats-officedocument."
+                    "wordprocessingml.document"
+                ),
+            }[request.output_format],
+            background=BackgroundTask(
+                shutil.rmtree, temporary_directory, ignore_errors=True
+            ),
+        )
+    except HTTPException:
+        shutil.rmtree(temporary_directory, ignore_errors=True)
+        raise
+    except Exception as error:
+        shutil.rmtree(temporary_directory, ignore_errors=True)
         _raise_http_error(error)
         raise AssertionError("unreachable")
 

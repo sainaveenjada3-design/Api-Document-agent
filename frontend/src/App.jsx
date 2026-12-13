@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -23,44 +23,103 @@ import {
 import {
   askQuestion,
   convertDocument,
+  downloadGeneratedDocumentation,
+  generateDocumentation,
   getHealth,
   ingestFiles,
   ingestS3,
 } from "./api";
 
-type Message = {
-  role: "assistant" | "user";
-  text: string;
-};
-
-type SourceMode = "upload" | "s3";
+const sourceCodeExtensions = [
+  ".bash", ".c", ".cpp", ".cs", ".css", ".go", ".h", ".hpp", ".html",
+  ".java", ".js", ".jsx", ".kt", ".kts", ".php", ".ps1", ".py", ".rb",
+  ".rs", ".scala", ".sh", ".sql", ".swift", ".ts", ".tsx", ".xml",
+];
+const supportedFileAccept = [
+  ...sourceCodeExtensions,
+  ".pdf", ".docx", ".md", ".markdown", ".json", ".yaml", ".yml", ".txt",
+].join(",");
 
 const suggestions = [
   "How do I authenticate API requests?",
   "List the available endpoints",
-  "What errors can this API return?",
+  "Show an endpoint example in cURL, Python, JavaScript, React JS, C#, Java, and PHP",
 ];
 
+function isSourceCodeFile(filename) {
+  const extension = filename?.slice(filename.lastIndexOf(".")).toLowerCase();
+  return extension !== undefined && sourceCodeExtensions.includes(extension);
+}
+
+function renderDocumentationPreview(markdown) {
+  return markdown
+    .split(/\n{2,}/)
+    .filter((block) => block.trim())
+    .map((block, index) => {
+      const heading = block.match(/^(#{1,3})\s+(.+)$/);
+      if (heading) {
+        const title = heading[2];
+        if (heading[1].length === 1) return <h2 key={index}>{title}</h2>;
+        if (heading[1].length === 2) return <h3 key={index}>{title}</h3>;
+        return <h4 key={index}>{title}</h4>;
+      }
+
+      const codeBlock = block.match(/^```[^\r\n]*\r?\n([\s\S]*?)\r?\n?```$/);
+      if (codeBlock) {
+        return <pre key={index}><code>{codeBlock[1]}</code></pre>;
+      }
+
+      const lines = block.split("\n");
+      if (lines.every((line) => /^[-*]\s+/.test(line.trim()))) {
+        return (
+          <ul key={index}>
+            {lines.map((line, lineIndex) => (
+              <li key={lineIndex}>{line.trim().slice(2)}</li>
+            ))}
+          </ul>
+        );
+      }
+      return <p key={index}>{block.replace(/\n/g, " ")}</p>;
+    });
+}
+
+function renderMessageContent(text) {
+  return text.split(/(```[\s\S]*?```)/g).map((part, index) => {
+    const codeBlock = part.match(/^```[^\r\n]*\r?\n([\s\S]*?)\r?\n?```$/);
+    return codeBlock ? (
+      <pre className="answer-code" key={index}>
+        <code>{codeBlock[1]}</code>
+      </pre>
+    ) : (
+      <span key={index}>{part}</span>
+    );
+  });
+}
+
 function App() {
-  const [sourceMode, setSourceMode] = useState<SourceMode>("upload");
-  const [files, setFiles] = useState<File[]>([]);
+  const [sourceMode, setSourceMode] = useState("upload");
+  const [files, setFiles] = useState([]);
+  const [documentationSource, setDocumentationSource] = useState(null);
   const [bucket, setBucket] = useState("");
   const [prefix, setPrefix] = useState("");
   const [indexed, setIndexed] = useState(false);
   const [ingesting, setIngesting] = useState(false);
   const [ingestMessage, setIngestMessage] = useState("");
   const [error, setError] = useState("");
-  const [messages, setMessages] = useState<Message[]>([
+  const [messages, setMessages] = useState([
     {
       role: "assistant",
-      text: "Hi! I can help you explore your API docs. Add your documentation to get started, then ask me anything about endpoints, authentication, or request and response formats.",
+      text: "Hi! Upload API source code to generate documentation, then ask about endpoints, authentication, and request or response formats. You can also request examples in cURL, Python, JavaScript, React JS, C#, Java, and PHP.",
     },
   ]);
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
-  const [exportFormat, setExportFormat] = useState<"pdf" | "docx">("pdf");
+  const [exportFormat, setExportFormat] = useState("pdf");
   const [exporting, setExporting] = useState(false);
-  const conversationRef = useRef<HTMLDivElement>(null);
+  const [generatedDocumentation, setGeneratedDocumentation] = useState(null);
+  const [generatingDocumentation, setGeneratingDocumentation] = useState(false);
+  const [downloadingDocumentation, setDownloadingDocumentation] = useState(false);
+  const conversationRef = useRef(null);
 
   useEffect(() => {
     getHealth()
@@ -75,7 +134,7 @@ function App() {
     });
   }, [messages, asking]);
 
-  async function handleIngest(event: FormEvent<HTMLFormElement>) {
+  async function handleIngest(event) {
     event.preventDefault();
     setError("");
     setIngestMessage("");
@@ -96,7 +155,7 @@ function App() {
     }
   }
 
-  async function handleAsk(event: FormEvent<HTMLFormElement>) {
+  async function handleAsk(event) {
     event.preventDefault();
     const text = question.trim();
     if (!text || asking || !indexed) return;
@@ -119,7 +178,7 @@ function App() {
   }
 
   async function handleExport() {
-    const file = files[0];
+    const file = documentationSource;
     if (!file) return;
     setError("");
     setExporting(true);
@@ -138,13 +197,59 @@ function App() {
     }
   }
 
-  function updateFiles(fileList: FileList | null) {
-    setFiles(Array.from(fileList ?? []));
+  async function handleGenerateDocumentation() {
+    const file = documentationSource;
+    if (!file || !isSourceCodeFile(file.name)) return;
+    setError("");
+    setGeneratedDocumentation(null);
+    setGeneratingDocumentation(true);
+    try {
+      setGeneratedDocumentation(await generateDocumentation(file));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Couldn't generate documentation.");
+    } finally {
+      setGeneratingDocumentation(false);
+    }
+  }
+
+  async function handleDownloadDocumentation() {
+    if (!generatedDocumentation) return;
+    setError("");
+    setDownloadingDocumentation(true);
+    try {
+      const blob = await downloadGeneratedDocumentation(
+        generatedDocumentation,
+        exportFormat,
+      );
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${generatedDocumentation.filename.replace(/\.[^.]+$/, "")}.${exportFormat}`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Couldn't download documentation.");
+    } finally {
+      setDownloadingDocumentation(false);
+    }
+  }
+
+  function updateFiles(fileList) {
+    const selectedFiles = Array.from(fileList ?? []);
+    setFiles(selectedFiles);
+    setDocumentationSource(selectedFiles[0] ?? null);
+    setGeneratedDocumentation(null);
     setIngestMessage("");
     setError("");
   }
 
-  function useSuggestion(text: string) {
+  function updateDocumentationSource(fileList) {
+    setDocumentationSource(fileList?.[0] ?? null);
+    setGeneratedDocumentation(null);
+    setError("");
+  }
+
+  function useSuggestion(text) {
     setQuestion(text);
   }
 
@@ -223,7 +328,7 @@ function App() {
                       {message.role === "assistant" ? "Documind" : "You"}
                       {message.role === "assistant" && index > 0 && <span className="answer-tag"><Sparkles size={11} /> Grounded answer</span>}
                     </div>
-                    <div className="message-bubble">{message.text}</div>
+                    <div className="message-bubble">{renderMessageContent(message.text)}</div>
                   </div>
                 </div>
               ))}
@@ -302,7 +407,7 @@ function App() {
                     <input
                       type="file"
                       multiple
-                      accept=".pdf,.docx,.md,.markdown,.json,.yaml,.yml,.txt,.py,.cs,.ts,.tsx,.js,.jsx,.java,.go,.rs,.php,.rb,.c,.cpp,.h,.hpp,.swift,.kt,.kts,.scala,.sh,.bash,.ps1,.sql,.html,.css,.xml"
+                      accept={supportedFileAccept}
                       onChange={(event) => updateFiles(event.target.files)}
                     />
                     {files.length ? (
@@ -357,31 +462,72 @@ function App() {
             <section className="panel-card export-card">
               <div className="card-heading">
                 <div className="card-icon mint"><ArrowDownToLine size={17} /></div>
-                <div><h2>Export a document</h2><p>Convert an uploaded file to PDF or DOCX</p></div>
+                <div><h2>Generate &amp; download docs</h2><p>Generate an explanation from source code, then download it</p></div>
               </div>
               <div className="export-controls">
                 <label className="export-file-button">
                   <input
                     type="file"
-                    accept=".pdf,.docx,.md,.markdown,.json,.yaml,.yml,.txt,.py,.cs,.ts,.tsx,.js,.jsx,.java,.go,.rs,.php,.rb,.c,.cpp,.h,.hpp,.swift,.kt,.kts,.scala,.sh,.bash,.ps1,.sql,.html,.css,.xml"
-                    onChange={(event) => updateFiles(event.target.files)}
+                    accept={supportedFileAccept}
+                    disabled={generatingDocumentation || downloadingDocumentation || exporting}
+                    onChange={(event) => updateDocumentationSource(event.target.files)}
                   />
-                  <span>{files[0]?.name ?? "Choose a source file"}</span>
+                  <span>{documentationSource?.name ?? "Choose a source file"}</span>
                   <FolderOpen size={15} />
                 </label>
-                <div className="export-bottom">
-                  <div className="format-select">
-                    <select aria-label="Export format" value={exportFormat} onChange={(event) => setExportFormat(event.target.value as "pdf" | "docx")}>
-                      <option value="pdf">PDF format</option>
-                      <option value="docx">DOCX format</option>
-                    </select>
-                    <ChevronDown size={14} />
+                {isSourceCodeFile(documentationSource?.name) ? (
+                  <>
+                    <button
+                      className="export-button generate-document-button"
+                      type="button"
+                      disabled={generatingDocumentation}
+                      onClick={handleGenerateDocumentation}
+                    >
+                      {generatingDocumentation ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}
+                      {generatingDocumentation ? "Generating document..." : "Generate document"}
+                    </button>
+                    {generatedDocumentation && (
+                      <>
+                        <div className="generated-document-preview">
+                          <strong>Generated documentation preview</strong>
+                          <div>{renderDocumentationPreview(generatedDocumentation.documentation)}</div>
+                        </div>
+                        <div className="export-bottom">
+                          <div className="format-select">
+                            <select aria-label="Download format" value={exportFormat} onChange={(event) => setExportFormat(event.target.value)}>
+                              <option value="pdf">PDF format</option>
+                              <option value="docx">DOCX format</option>
+                            </select>
+                            <ChevronDown size={14} />
+                          </div>
+                          <button
+                            className="export-button download-generated-button"
+                            type="button"
+                            disabled={downloadingDocumentation}
+                            onClick={handleDownloadDocumentation}
+                          >
+                            {downloadingDocumentation ? <LoaderCircle size={15} className="spin" /> : <ArrowDownToLine size={15} />}
+                            {downloadingDocumentation ? "Preparing..." : "Download"}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <div className="export-bottom">
+                    <div className="format-select">
+                      <select aria-label="Export format" value={exportFormat} onChange={(event) => setExportFormat(event.target.value)}>
+                        <option value="pdf">PDF format</option>
+                        <option value="docx">DOCX format</option>
+                      </select>
+                      <ChevronDown size={14} />
+                    </div>
+                    <button className="export-button" type="button" disabled={!documentationSource || exporting} onClick={handleExport}>
+                      {exporting ? <LoaderCircle size={15} className="spin" /> : <ArrowDownToLine size={15} />}
+                      Export
+                    </button>
                   </div>
-                  <button className="export-button" type="button" disabled={!files.length || exporting} onClick={handleExport}>
-                    {exporting ? <LoaderCircle size={15} className="spin" /> : <ArrowDownToLine size={15} />}
-                    Export
-                  </button>
-                </div>
+                )}
               </div>
             </section>
 

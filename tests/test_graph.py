@@ -4,11 +4,22 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from api_document_agent.graph import build_graph
+from api_document_agent.graph import _parse_documents, build_graph
+from api_document_agent.models import SourceFile
 
 
 class GraphWorkflowTests(unittest.TestCase):
     """Verify that the compiled graph executes its local download branch."""
+
+    def test_ingestion_indexes_raw_source_code(self) -> None:
+        source = SourceFile(
+            "api.py", "api.py", b"@app.get('/health')\ndef health(): return {'ok': True}"
+        )
+
+        result = _parse_documents({"sources": [source]})
+
+        self.assertIn("@app.get('/health')", result["documents"][0].page_content)
+        self.assertEqual(result["documents"][0].metadata["filename"], "api.py")
 
     def test_download_branch_converts_a_local_document(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

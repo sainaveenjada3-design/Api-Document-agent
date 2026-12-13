@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 from api_document_agent.conversion import convert_document
 from api_document_agent.models import SourceFile
@@ -80,6 +82,31 @@ class ParseSourceTests(unittest.TestCase):
             output = convert_document(source, str(Path(directory) / "guide"), "docx")
             self.assertTrue(Path(output).is_file())
             self.assertEqual(Path(output).suffix, ".docx")
+
+    @patch("api_document_agent.conversion.ChatOpenAI")
+    def test_source_code_export_contains_generated_api_documentation(
+        self, chat_model: MagicMock
+    ) -> None:
+        chat_model.return_value.invoke.return_value = SimpleNamespace(
+            content="## API Surface\n\n### GET /health\nReturns service status."
+        )
+        source = SourceFile(
+            "api.py",
+            "api.py",
+            b"@app.get('/health')\ndef health(): return {'ok': True}",
+        )
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            "os.environ", {"OPENAI_API_KEY": "test-key"}
+        ):
+            output = convert_document(source, str(Path(directory) / "api"), "docx")
+            exported = DocxDocument(output)
+
+        exported_text = "\n".join(paragraph.text for paragraph in exported.paragraphs)
+        self.assertIn("API Surface", exported_text)
+        self.assertIn("GET /health", exported_text)
+        self.assertNotIn("@app.get", exported_text)
+        chat_model.return_value.invoke.assert_called_once()
 
 
 if __name__ == "__main__":

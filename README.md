@@ -1,23 +1,30 @@
 # API Document Agent
 
-API Document Agent ingests API reference material, creates a searchable local
-vector index, and answers questions using retrieval-augmented generation (RAG).
-It includes a React web interface, a FastAPI backend, a command-line runner,
-LangChain document and model integrations, and a LangGraph workflow.
+API Document Agent analyzes uploaded API source code into formal documentation,
+indexes API references for retrieval-augmented question answering (RAG), generates
+code examples, and exports documentation as PDF or DOCX. It includes a React web
+interface, a FastAPI backend, a command-line runner, LangChain integrations, and a
+LangGraph workflow.
 
 This guide covers setup, how each component works, how to run it, configuration,
 API routes, file formats, tests, and current limitations.
 
 ## 1. What the application does
 
-The application has three main user workflows:
+The application supports these user workflows:
 
-1. **Ingest documentation:** read documents from a local folder, browser upload,
-   or an Amazon S3 bucket/prefix.
-2. **Ask questions:** find relevant document passages using FAISS similarity
-   search and have an LLM compose an answer grounded in those passages.
-3. **Download or convert a document:** keep a supported document in its original
-   format, or convert its extracted text to PDF or DOCX.
+1. **Build the API knowledge base:** upload source files through the browser or
+   ingest them from a local folder or S3. The original source and reference files
+   are indexed as the source of truth; uploaded files are not replaced.
+2. **Ask questions:** retrieve relevant passages using FAISS and answer questions
+   grounded in those passages.
+3. **Generate examples:** request examples in cURL, Python, JavaScript, React JS,
+   C#, Java, and PHP. React examples use JavaScript with JSX (not TypeScript/TSX)
+   and `fetch`. Examples use documented API details and placeholders where
+   configuration is unknown.
+4. **Generate and download documentation:** choose a source-code file to generate
+   a clean explanation preview, then download that generated document as PDF or
+   DOCX. This does not alter the original file or replace the RAG knowledge source.
 
 Supported input file extensions:
 
@@ -29,11 +36,12 @@ Supported input file extensions:
 | JSON | `.json` | Parses and pretty-prints JSON |
 | YAML | `.yaml`, `.yml` | Parses and formats YAML |
 | Plain text | `.txt` | Reads UTF-8 text |
-| Source code | `.py`, `.cs`, `.ts`, `.tsx`, `.js`, `.jsx`, `.java`, `.go`, `.rs`, `.php`, `.rb`, `.c`, `.cpp`, `.h`, `.hpp`, `.swift`, `.kt`, `.kts`, `.scala`, `.sh`, `.bash`, `.ps1`, `.sql`, `.html`, `.css`, `.xml` | Reads UTF-8 text |
+| Source code | `.py`, `.cs`, `.ts`, `.tsx`, `.js`, `.jsx`, `.java`, `.go`, `.rs`, `.php`, `.rb`, `.c`, `.cpp`, `.h`, `.hpp`, `.swift`, `.kt`, `.kts`, `.scala`, `.sh`, `.bash`, `.ps1`, `.sql`, `.html`, `.css`, `.xml` | Reads UTF-8 source code for the knowledge base |
 
 OpenAPI files are supported when saved as JSON or YAML. They are treated as
-document text: the application does not validate the OpenAPI schema or execute
-API requests.
+reference text: the application does not validate the OpenAPI schema or execute
+API requests. Source-code analysis is performed by an LLM; the application does
+not execute or dynamically probe uploaded code.
 
 ## 2. How the pieces fit together
 
@@ -62,7 +70,7 @@ embedding requests on the server side.
 
 ## 3. Technology overview
 
-- **React and TypeScript:** the browser interface in `frontend/`.
+- **React and JavaScript:** the browser interface in `frontend/`.
 - **Vite:** frontend development server and production bundler.
 - **FastAPI and Uvicorn:** HTTP API that connects the browser to the Python
   application.
@@ -258,9 +266,19 @@ extracted `page_content` and metadata such as its source and filename.
 - DOCX: extracts paragraphs and table rows/cells.
 - JSON/YAML: parses and serializes the data as readable text.
 - Markdown/TXT: reads UTF-8 text.
+- Source code: reads UTF-8 text and indexes the original code as-is.
 
 Malformed input, unsupported formats, or files with no extractable text produce
 an error rather than silently becoming searchable documents.
+
+### Generate documentation
+
+The **Generate document** action analyzes the selected source-code file with the
+configured LLM and displays a clean explanation preview. Users can then download
+that generated documentation as PDF or DOCX. This is separate from ingestion:
+the raw uploaded source files remain the RAG knowledge base. Generation analyzes
+up to the first 50,000 characters of a source file; longer files are marked as
+truncated in the generated document.
 
 ### `embed_documents`
 
@@ -334,6 +352,8 @@ routes:
 | `POST /api/ingest/upload` | Multipart `files` (one or more) | Document and chunk counts |
 | `POST /api/ingest/s3` | JSON `{"bucket": "...", "prefix": "..."}` | Document and chunk counts |
 | `POST /api/query` | JSON `{"question": "..."}` | `{"answer": "..."}` |
+| `POST /api/documents/generate` | Multipart source-code `file` | Generated documentation preview |
+| `POST /api/documents/export` | JSON documentation and `output_format` | Downloadable PDF or DOCX |
 | `POST /api/documents/convert` | Multipart `file` and `output_format` | Downloadable file response |
 
 Example question request:
@@ -369,22 +389,22 @@ is present when the Python module initializes.
 .
 ├── api_document_agent/
 │   ├── api.py             FastAPI endpoints for the React app
-│   ├── conversion.py      Local/S3 input resolution and PDF/DOCX conversion
+│   ├── conversion.py      Source-code documentation generation and PDF/DOCX export
 │   ├── graph.py           LangGraph state machine and ReAct query agent
 │   ├── loaders.py         Local folder and S3 loaders
 │   ├── models.py          SourceFile and graph state types
-│   ├── parsing.py         PDF, DOCX, Markdown, JSON, YAML and TXT parsing
+│   ├── parsing.py         PDF, DOCX, Markdown, JSON, YAML and TXT extraction
 │   ├── tools.py           LangChain loader, RAG and download tools
 │   └── vector_store.py    Chunking, OpenAI embeddings, FAISS persistence/search
 ├── frontend/
 │   ├── src/
-│   │   ├── api.ts         Browser HTTP client
-│   │   ├── App.tsx        Main upload, chat, and export interface
-│   │   ├── main.tsx       React entry point
+│   │   ├── api.js         Browser HTTP client
+│   │   ├── App.jsx        Main upload, chat, and export interface
+│   │   ├── main.jsx       React entry point
 │   │   └── styles.css     Layout and responsive styling
 │   ├── package.json       Frontend scripts and dependencies
 │   ├── package-lock.json  Reproducible npm dependency versions
-│   └── vite.config.ts    Vite development server configuration
+│   └── vite.config.js    Vite development server configuration
 ├── tests/                 Python unit and HTTP API tests
 ├── .env.example           Safe configuration template
 ├── main.py                Command-line entry point

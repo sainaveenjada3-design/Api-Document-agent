@@ -6,33 +6,38 @@ import boto3
 
 from api_document_agent.models import SourceFile
 
-SUPPORTED_EXTENSIONS = {
-    ".bash",
-    ".c",
-    ".cpp",
-    ".cs",
-    ".css",
-    ".go",
-    ".h",
-    ".hpp",
-    ".html",
-    ".java",
-    ".js",
-    ".jsx",
-    ".kt",
-    ".kts",
-    ".php",
-    ".ps1",
-    ".py",
-    ".rb",
-    ".rs",
-    ".scala",
-    ".sh",
-    ".sql",
-    ".swift",
-    ".ts",
-    ".tsx",
-    ".xml",
+SOURCE_CODE_EXTENSIONS = frozenset(
+    {
+        ".bash",
+        ".c",
+        ".cpp",
+        ".cs",
+        ".css",
+        ".go",
+        ".h",
+        ".hpp",
+        ".html",
+        ".java",
+        ".js",
+        ".jsx",
+        ".kt",
+        ".kts",
+        ".php",
+        ".ps1",
+        ".py",
+        ".rb",
+        ".rs",
+        ".scala",
+        ".sh",
+        ".sql",
+        ".swift",
+        ".ts",
+        ".tsx",
+        ".xml",
+    }
+)
+
+SUPPORTED_EXTENSIONS = SOURCE_CODE_EXTENSIONS | {
     ".docx",
     ".json",
     ".md",
@@ -42,6 +47,11 @@ SUPPORTED_EXTENSIONS = {
     ".yaml",
     ".yml",
 }
+
+
+def is_source_code_file(name: str) -> bool:
+    """Return whether a supported file contains source code."""
+    return Path(name).suffix.lower() in SOURCE_CODE_EXTENSIONS
 
 
 def is_supported_document(name: str) -> bool:
