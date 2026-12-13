@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from openai import APIStatusError, AuthenticationError
 from starlette.background import BackgroundTask
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -58,6 +59,22 @@ def _graph():
 
 def _raise_http_error(error: Exception) -> None:
     """Translate expected workflow and input errors into useful HTTP responses."""
+    if isinstance(error, AuthenticationError):
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "OpenAI rejected the configured API key. Check OPENAI_API_KEY in "
+                ".env and restart the backend."
+            ),
+        ) from error
+    if isinstance(error, APIStatusError) and error.status_code == 429:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "OpenAI API quota or rate limit reached. Check the API project's "
+                "billing, credit balance, and usage limits."
+            ),
+        ) from error
     if isinstance(error, (ValueError, FileNotFoundError, NotADirectoryError)):
         raise HTTPException(status_code=400, detail=str(error)) from error
     if isinstance(error, RuntimeError):

@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
 
 export interface IngestResult {
   documents: number;
@@ -16,7 +16,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     response = await fetch(`${API_URL}${path}`, init);
   } catch {
     throw new Error(
-      "Couldn't reach the API. Start the backend with `python -m uvicorn api_document_agent.api:app --reload`.",
+      "Couldn't reach the API. Start the backend with `python -m uvicorn api_document_agent.api:app --reload --host 127.0.0.1 --port 8000`.",
     );
   }
 

@@ -255,16 +255,25 @@ function App() {
             <form className={`composer ${!indexed ? "disabled" : ""}`} onSubmit={handleAsk}>
               <input
                 aria-label="Ask a question about your API"
-                placeholder={indexed ? "Ask a question about your API..." : "Add documentation to start asking questions"}
+                placeholder={indexed ? "Ask a question about your API..." : "Add and index documentation to ask questions"}
                 value={question}
                 onChange={(event) => setQuestion(event.target.value)}
-                disabled={!indexed || asking}
+                disabled={asking}
               />
               <div className="composer-bottom">
-                <span className="composer-note"><Sparkles size={13} /> Answers based on your sources</span>
-                <button className="send-button" type="submit" disabled={!indexed || !question.trim() || asking} aria-label="Send question">
+                <span className="composer-note">
+                  <Sparkles size={13} />
+                  {indexed ? "Answers based on your sources" : "Index documents above to enable asking"}
+                </span>
+                <button
+                  className="send-button"
+                  type="submit"
+                  disabled={!indexed || !question.trim() || asking}
+                  aria-label={indexed ? "Send question" : "Index documents before asking"}
+                  title={indexed ? "Ask your question" : "Add documents and click Add to knowledge base first"}
+                >
                   {asking ? <LoaderCircle className="spin" size={16} /> : <Send size={16} />}
-                  <span>Ask</span>
+                  <span>{indexed ? "Ask" : "Index docs first"}</span>
                 </button>
               </div>
             </form>
@@ -293,7 +302,7 @@ function App() {
                     <input
                       type="file"
                       multiple
-                      accept=".pdf,.docx,.md,.markdown,.json,.yaml,.yml,.txt"
+                      accept=".pdf,.docx,.md,.markdown,.json,.yaml,.yml,.txt,.py,.cs,.ts,.tsx,.js,.jsx,.java,.go,.rs,.php,.rb,.c,.cpp,.h,.hpp,.swift,.kt,.kts,.scala,.sh,.bash,.ps1,.sql,.html,.css,.xml"
                       onChange={(event) => updateFiles(event.target.files)}
                     />
                     {files.length ? (
@@ -308,7 +317,7 @@ function App() {
                         <span className="drop-icon"><Upload size={18} /></span>
                         <strong>Drop files here to get started</strong>
                         <span className="drop-caption">or <span className="browse-link">browse files</span></span>
-                        <span className="file-types">PDF, DOCX, MD, JSON, YAML · up to 20 MB each</span>
+                        <span className="file-types">PDF, DOCX, MD, JSON, YAML, source code · up to 20 MB each</span>
                       </>
                     )}
                   </label>
@@ -340,6 +349,7 @@ function App() {
                   <span><FileText size={13} /> DOCX</span>
                   <span><FileCode2 size={13} /> Markdown</span>
                   <span><FileCode2 size={13} /> JSON / YAML</span>
+                  <span><FileCode2 size={13} /> Source code</span>
                 </div>
               </div>
             </section>
@@ -353,7 +363,7 @@ function App() {
                 <label className="export-file-button">
                   <input
                     type="file"
-                    accept=".pdf,.docx,.md,.markdown,.json,.yaml,.yml,.txt"
+                    accept=".pdf,.docx,.md,.markdown,.json,.yaml,.yml,.txt,.py,.cs,.ts,.tsx,.js,.jsx,.java,.go,.rs,.php,.rb,.c,.cpp,.h,.hpp,.swift,.kt,.kts,.scala,.sh,.bash,.ps1,.sql,.html,.css,.xml"
                     onChange={(event) => updateFiles(event.target.files)}
                   />
                   <span>{files[0]?.name ?? "Choose a source file"}</span>

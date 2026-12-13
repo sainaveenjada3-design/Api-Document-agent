@@ -29,6 +29,7 @@ Supported input file extensions:
 | JSON | `.json` | Parses and pretty-prints JSON |
 | YAML | `.yaml`, `.yml` | Parses and formats YAML |
 | Plain text | `.txt` | Reads UTF-8 text |
+| Source code | `.py`, `.cs`, `.ts`, `.tsx`, `.js`, `.jsx`, `.java`, `.go`, `.rs`, `.php`, `.rb`, `.c`, `.cpp`, `.h`, `.hpp`, `.swift`, `.kt`, `.kts`, `.scala`, `.sh`, `.bash`, `.ps1`, `.sql`, `.html`, `.css`, `.xml` | Reads UTF-8 text |
 
 OpenAPI files are supported when saved as JSON or YAML. They are treated as
 document text: the application does not validate the OpenAPI schema or execute

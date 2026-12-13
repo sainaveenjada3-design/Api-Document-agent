@@ -39,6 +39,18 @@ class ParseSourceTests(unittest.TestCase):
         self.assertIn("/health", yaml_document.page_content)
         self.assertIn("bearer token", markdown_document.page_content)
 
+    def test_source_code_text_is_extractable(self) -> None:
+        for name, content in (
+            ("client.py", b"def get_health():\n    return '/v1/health'\n"),
+            ("Client.cs", b"public string GetHealth() => \"/v1/health\";\n"),
+            ("client.ts", b"export const getHealth = () => '/v1/health';\n"),
+        ):
+            with self.subTest(name=name):
+                document = parse_source(
+                    SourceFile(name, name, content)
+                )
+                self.assertIn("/v1/health", document.page_content)
+
     def test_pdf_and_docx_text_are_extractable(self) -> None:
         pdf_bytes = BytesIO()
         pdf = canvas.Canvas(pdf_bytes)
