@@ -83,7 +83,7 @@ class ParseSourceTests(unittest.TestCase):
             self.assertTrue(Path(output).is_file())
             self.assertEqual(Path(output).suffix, ".docx")
 
-    @patch("api_document_agent.conversion.ChatOpenAI")
+    @patch("api_document_agent.conversion.create_chat_model")
     def test_source_code_export_contains_generated_api_documentation(
         self, chat_model: MagicMock
     ) -> None:

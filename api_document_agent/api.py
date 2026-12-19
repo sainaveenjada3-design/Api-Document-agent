@@ -74,16 +74,26 @@ def _raise_http_error(error: Exception) -> None:
         raise HTTPException(
             status_code=503,
             detail=(
-                "OpenAI rejected the configured API key. Check OPENAI_API_KEY in "
-                ".env and restart the backend."
+                "The configured model provider rejected the API key. Check that "
+                "OPENAI_API_KEY is valid for OPENAI_API_BASE in .env, then restart "
+                "the backend."
+            ),
+        ) from error
+    if isinstance(error, APIStatusError) and error.status_code == 402:
+        raise HTTPException(
+            status_code=402,
+            detail=(
+                "The model provider could not fulfill the request within the "
+                "available credit limit. Add provider credits or reduce the "
+                "maximum output tokens."
             ),
         ) from error
     if isinstance(error, APIStatusError) and error.status_code == 429:
         raise HTTPException(
             status_code=429,
             detail=(
-                "OpenAI API quota or rate limit reached. Check the API project's "
-                "billing, credit balance, and usage limits."
+                "The configured model provider reports a quota or rate limit. "
+                "Check its billing, credit balance, and usage limits."
             ),
         ) from error
     if isinstance(error, (ValueError, FileNotFoundError, NotADirectoryError)):
@@ -197,20 +207,54 @@ def query_documents(request: QueryRequest) -> dict[str, str]:
 
 @app.post("/api/documents/generate")
 async def generate_documentation(
-    file: Annotated[UploadFile, File()],
+    files: Annotated[list[UploadFile] | None, File()] = None,
+    file: Annotated[UploadFile | None, File()] = None,
 ) -> dict[str, str]:
-    """Generate a formal documentation preview from an uploaded source-code file."""
+    """Generate one documentation preview from one or more uploaded source files."""
+    uploads = list(files or [])
+    if file is not None:
+        uploads.append(file)
+
     try:
-        filename = Path(file.filename or "").name
-        if not is_source_code_file(filename):
+        if not uploads:
             raise HTTPException(
                 status_code=400,
-                detail="Choose a supported source-code file to generate documentation.",
+                detail="Choose at least one supported source-code file.",
             )
-        content = await _read_upload(file)
-        documentation = generate_source_documentation(
-            SourceFile(name=filename, source=filename, content=content)
-        )
+        if len(uploads) > MAX_UPLOAD_FILES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Choose no more than {MAX_UPLOAD_FILES} source-code files.",
+            )
+
+        sources = []
+        for upload in uploads:
+            filename = Path(upload.filename or "").name
+            if not is_source_code_file(filename):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"{filename or '(missing filename)'} is not a supported "
+                        "source-code file."
+                    ),
+                )
+            content = await _read_upload(upload)
+            sources.append(SourceFile(name=filename, source=filename, content=content))
+
+        generated_sections = [
+            generate_source_documentation(source) for source in sources
+        ]
+        if len(sources) == 1:
+            filename = sources[0].name
+            documentation = generated_sections[0]
+        else:
+            filename = "api-documentation.md"
+            sections = []
+            for source, generated in zip(sources, generated_sections):
+                prefix = f"# {source.name}\n\n"
+                body = generated[len(prefix):] if generated.startswith(prefix) else generated
+                sections.append(f"## {source.name}\n\n{body.strip()}")
+            documentation = "# API Documentation\n\n" + "\n\n---\n\n".join(sections)
         return {"filename": filename, "documentation": documentation}
     except HTTPException:
         raise
@@ -218,7 +262,8 @@ async def generate_documentation(
         _raise_http_error(error)
         raise AssertionError("unreachable")
     finally:
-        await file.close()
+        for upload in uploads:
+            await upload.close()
 
 
 @app.post("/api/documents/export")

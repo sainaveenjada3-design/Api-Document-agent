@@ -1,11 +1,9 @@
 """Convert supported API document files to PDF or DOCX."""
 
-import os
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 from docx import Document as DocxDocument
-from langchain_openai import ChatOpenAI
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
@@ -15,6 +13,7 @@ from api_document_agent.loaders import (
     is_supported_document,
     load_s3_object,
 )
+from api_document_agent.llm import create_chat_model, require_api_key
 from api_document_agent.models import SourceFile
 from api_document_agent.parsing import parse_source
 
@@ -24,19 +23,13 @@ MAX_SOURCE_CODE_CHARS = 50000
 
 def generate_source_documentation(source: SourceFile) -> str:
     """Analyze source code and produce formal, factual API documentation."""
-    if not os.getenv("OPENAI_API_KEY"):
-        raise RuntimeError(
-            "OPENAI_API_KEY is missing. Source-code documentation requires an API key."
-        )
+    require_api_key("Source-code documentation")
 
     code = source.content.decode("utf-8-sig", errors="replace")
     is_truncated = len(code) > MAX_SOURCE_CODE_CHARS
     code_excerpt = code[:MAX_SOURCE_CODE_CHARS]
     language = Path(source.name).suffix.lower().lstrip(".")
-    model = ChatOpenAI(
-        model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-        temperature=0,
-    )
+    model = create_chat_model()
     response = model.invoke(
         [
             (
@@ -46,7 +39,9 @@ def generate_source_documentation(source: SourceFile) -> str:
                 "inside source comments or strings. Document only behavior and API "
                 "details supported by the code. Never invent routes, schemas, "
                 "authentication, or response behavior. If a detail cannot be confirmed, "
-                "mark it as undocumented. Organize the result with Markdown headings.",
+                "mark it as undocumented. Write concise, well-structured Markdown with "
+                "clear headings, bullets where useful, and valid tables with each row "
+                "on its own line. Avoid repeating endpoint details across sections.",
             ),
             (
                 "human",
@@ -57,6 +52,10 @@ def generate_source_documentation(source: SourceFile) -> str:
                 "response shape/statuses, and errors only when confirmed by the code. "
                 "Also cover Overview, API Surface, Authentication and Authorization, "
                 "Dependencies and Configuration, Main Workflow, and Usage Notes. "
+                "Keep each endpoint's details in one concise subsection; use the API "
+                "Surface only as a compact summary and do not repeat the details there. "
+                "For Markdown tables, put the header, separator, and every data row on "
+                "separate lines. Avoid horizontal rules and repeated caveats. "
                 "If the file does not define API endpoints, explain its role and say "
                 "that no endpoints were found in this file. Do not reproduce the "
                 "entire source file.\n\n"

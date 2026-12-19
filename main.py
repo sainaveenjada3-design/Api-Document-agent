@@ -1,7 +1,6 @@
 """Command-line runner for API Document Agent."""
 
 import argparse
-import json
 from dotenv import load_dotenv
 
 from api_document_agent.graph import build_graph

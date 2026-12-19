@@ -1,39 +1,32 @@
 """LangGraph workflow for ingesting API docs, answering questions, and exporting files."""
 
-import os
 from typing import Literal
 
 from dotenv import load_dotenv
-from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
-from langgraph.prebuilt import create_react_agent
 
 from api_document_agent.conversion import download_document
 from api_document_agent.loaders import load_local_folder, load_s3_documents
+from api_document_agent.llm import create_chat_model, require_api_key
 from api_document_agent.models import AgentState
 from api_document_agent.parsing import parse_source
 from api_document_agent.tools import rag_query_tool
 from api_document_agent.vector_store import build_vector_store
 
 
-SYSTEM_PROMPT = """You answer questions about API documentation using retrieved passages.
-Call rag_query_tool before answering. Base claims on the returned passages, cite the
-source filename when possible, and say when the documents do not contain the answer.
-Do not invent endpoints, parameters, authentication details, or response behavior.
-When the user asks for API code examples, provide labeled examples in cURL, Python,
-JavaScript, React JS, C#, Java, and PHP. Write React examples in JavaScript with JSX
-(not TypeScript or TSX), using fetch without undeclared dependencies. Use only
-endpoints and request/response details supported by retrieved passages. Use
+SYSTEM_PROMPT = """You answer questions about API documentation using the retrieved
+passages provided with the question. Base claims on those passages, cite the source
+filename when possible, and say when the documents do not contain the answer. Do not
+invent endpoints, parameters, authentication details, or response behavior. Respond
+conversationally and concisely, answer only what the user asked, and avoid unrelated
+endpoint lists. Use Markdown for readability: headings and bullets when useful, bold
+for key takeaways, inline code for endpoint paths and parameters, and fenced blocks
+for code. When the user asks for API code examples, provide labeled examples in cURL,
+Python, JavaScript, React JS, C#, Java, and PHP. Write React examples in JavaScript
+with JSX (not TypeScript or TSX), using fetch without undeclared dependencies. Use
+only endpoints and request/response details supported by retrieved passages. Use
 placeholders for undocumented hosts or credentials, and say when the available
 documentation is insufficient."""
-
-
-def _require_api_key() -> None:
-    """Fail early with a clear message when an API-backed operation is requested."""
-    if not os.getenv("OPENAI_API_KEY"):
-        raise RuntimeError(
-            "OPENAI_API_KEY is missing. Copy .env.example to .env and add your API key."
-        )
 
 
 def _load_documents(state: AgentState) -> AgentState:
@@ -54,21 +47,41 @@ def _parse_documents(state: AgentState) -> AgentState:
 
 def _embed_documents(state: AgentState) -> AgentState:
     """Chunk documents, build embeddings, and save the FAISS vector index."""
-    _require_api_key()
+    require_api_key("Document embedding")
     _, chunk_count = build_vector_store(state["documents"])
     return {"chunks": chunk_count}
 
 
 def _query_agent(state: AgentState) -> AgentState:
-    """Run a ReAct agent that retrieves relevant API docs before responding."""
-    _require_api_key()
-    model = ChatOpenAI(
-        model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-        temperature=0,
+    """Retrieve relevant API docs once, then answer using those passages."""
+    question = state["question"].strip()
+    normalized = question.lower().strip("!?.")
+    if normalized in {
+        "hi",
+        "hello",
+        "hey",
+        "hi there",
+        "hello there",
+        "hey there",
+        "good morning",
+        "good afternoon",
+        "good evening",
+    }:
+        return {"answer": "Hi! What can I help you find in the API documentation?"}
+
+    require_api_key("Question answering")
+    passages = rag_query_tool.invoke({"question": question})
+    model = create_chat_model()
+    result = model.invoke(
+        [
+            ("system", SYSTEM_PROMPT),
+            (
+                "human",
+                f"Question: {question}\n\nRetrieved passages:\n{passages}",
+            ),
+        ]
     )
-    agent = create_react_agent(model, [rag_query_tool], prompt=SYSTEM_PROMPT)
-    result = agent.invoke({"messages": [("user", state["question"])]})
-    return {"answer": result["messages"][-1].content}
+    return {"answer": result.content}
 
 
 def _download_document(state: AgentState) -> AgentState:

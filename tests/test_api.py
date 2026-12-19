@@ -67,6 +67,32 @@ class ApiTests(unittest.TestCase):
         self.assertIn("GET /health", response.json()["documentation"])
         self.assertEqual(generate_docs.call_args.args[0].content, b"@app.get('/health')")
 
+    @patch("api_document_agent.api.generate_source_documentation")
+    def test_generate_documentation_combines_multiple_source_files(
+        self, generate_docs: MagicMock
+    ) -> None:
+        generate_docs.side_effect = [
+            "# users.py\n\n## Users\nGET /users",
+            "# health.py\n\n## Health\nGET /health",
+        ]
+
+        response = self.client.post(
+            "/api/documents/generate",
+            files=[
+                ("files", ("users.py", b"users source", "text/x-python")),
+                ("files", ("health.py", b"health source", "text/x-python")),
+            ],
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["filename"], "api-documentation.md")
+        documentation = response.json()["documentation"]
+        self.assertIn("## users.py", documentation)
+        self.assertIn("## health.py", documentation)
+        self.assertIn("GET /users", documentation)
+        self.assertIn("GET /health", documentation)
+        self.assertEqual(generate_docs.call_count, 2)
+
     def test_generate_documentation_rejects_non_source_files(self) -> None:
         response = self.client.post(
             "/api/documents/generate",
@@ -93,7 +119,7 @@ class ApiTests(unittest.TestCase):
             "\n".join(paragraph.text for paragraph in exported.paragraphs),
         )
 
-    def test_openai_authentication_error_returns_safe_configuration_message(self) -> None:
+    def test_authentication_error_returns_safe_configuration_message(self) -> None:
         error = AuthenticationError(
             "Invalid API key details",
             response=httpx.Response(
@@ -107,7 +133,8 @@ class ApiTests(unittest.TestCase):
             _raise_http_error(error)
 
         self.assertEqual(caught.exception.status_code, 503)
-        self.assertIn("Check OPENAI_API_KEY", caught.exception.detail)
+        self.assertIn("OPENAI_API_KEY", caught.exception.detail)
+        self.assertIn("OPENAI_API_BASE", caught.exception.detail)
         self.assertNotIn("Invalid API key details", caught.exception.detail)
 
     def test_openai_quota_error_returns_actionable_message(self) -> None:
@@ -126,6 +153,25 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 429)
         self.assertIn("billing, credit balance", caught.exception.detail)
         self.assertNotIn("Credit balance exhausted", caught.exception.detail)
+
+    def test_payment_required_error_returns_credit_guidance(self) -> None:
+        error = APIStatusError(
+            "More credits required",
+            response=httpx.Response(
+                402,
+                request=httpx.Request(
+                    "POST", "https://openrouter.ai/api/v1/chat/completions"
+                ),
+            ),
+            body={"error": {"code": 402}},
+        )
+
+        with self.assertRaises(HTTPException) as caught:
+            _raise_http_error(error)
+
+        self.assertEqual(caught.exception.status_code, 402)
+        self.assertIn("available credit limit", caught.exception.detail)
+        self.assertIn("maximum output tokens", caught.exception.detail)
 
 
 if __name__ == "__main__":

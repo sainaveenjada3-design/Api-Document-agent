@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
+const API_URL = import.meta.env.VITE_API_URL ?? "";
 
 async function responseError(response, fallback) {
   const body = await response.json().catch(() => null);
@@ -68,9 +68,9 @@ export function askQuestion(question) {
   });
 }
 
-export function generateDocumentation(file) {
+export function generateDocumentation(files) {
   const form = new FormData();
-  form.append("file", file);
+  files.forEach((file) => form.append("files", file));
   return request("/api/documents/generate", {
     method: "POST",
     body: form,

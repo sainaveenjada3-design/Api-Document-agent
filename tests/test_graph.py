@@ -3,13 +3,29 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from api_document_agent.graph import _parse_documents, build_graph
+from api_document_agent.graph import _parse_documents, _query_agent, build_graph
 from api_document_agent.models import SourceFile
 
 
 class GraphWorkflowTests(unittest.TestCase):
     """Verify that the compiled graph executes its local download branch."""
+
+    @patch("api_document_agent.graph.create_chat_model")
+    @patch("api_document_agent.graph.rag_query_tool")
+    def test_greeting_does_not_trigger_document_retrieval(
+        self, mock_tool, mock_model
+    ) -> None:
+        result = _query_agent({"question": "Hi!"})
+
+        self.assertEqual(
+            result["answer"],
+            "Hi! What can I help you find in the API documentation?",
+        )
+        mock_tool.invoke.assert_not_called()
+        mock_model.assert_not_called()
 
     def test_ingestion_indexes_raw_source_code(self) -> None:
         source = SourceFile(
@@ -20,6 +36,28 @@ class GraphWorkflowTests(unittest.TestCase):
 
         self.assertIn("@app.get('/health')", result["documents"][0].page_content)
         self.assertEqual(result["documents"][0].metadata["filename"], "api.py")
+
+    @patch("api_document_agent.graph.create_chat_model")
+    @patch("api_document_agent.graph.rag_query_tool")
+    def test_query_retrieves_once_then_answers_from_passages(
+        self, mock_tool, mock_model
+    ) -> None:
+        passages = "Source: api.md\nGET /items"
+        mock_tool.invoke.return_value = passages
+        mock_model.return_value.invoke.return_value = SimpleNamespace(
+            content="The documented endpoint is GET /items."
+        )
+
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "test-key"}):
+            result = _query_agent({"question": "What endpoint is documented?"})
+
+        mock_tool.invoke.assert_called_once_with(
+            {"question": "What endpoint is documented?"}
+        )
+        mock_model.return_value.invoke.assert_called_once()
+        messages = mock_model.return_value.invoke.call_args.args[0]
+        self.assertIn(passages, messages[1][1])
+        self.assertEqual(result["answer"], "The documented endpoint is GET /items.")
 
     def test_download_branch_converts_a_local_document(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

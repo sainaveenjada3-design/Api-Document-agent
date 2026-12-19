@@ -22,9 +22,10 @@ The application supports these user workflows:
    C#, Java, and PHP. React examples use JavaScript with JSX (not TypeScript/TSX)
    and `fetch`. Examples use documented API details and placeholders where
    configuration is unknown.
-4. **Generate and download documentation:** choose a source-code file to generate
-   a clean explanation preview, then download that generated document as PDF or
-   DOCX. This does not alter the original file or replace the RAG knowledge source.
+4. **Generate and download documentation:** select one or more uploaded
+   source-code files to create a combined explanation preview, then download it as
+   PDF or DOCX. This does not alter the original files or replace the RAG
+   knowledge source.
 
 Supported input file extensions:
 
@@ -92,7 +93,8 @@ embedding requests on the server side.
 
 - Python 3.10 or later (the project has been run with Python 3.13).
 - Node.js 18 or later and npm (Node 22 is recommended for current Vite releases).
-- An OpenAI API key for embedding and question-answering operations.
+- An OpenAI or OpenAI-compatible provider API key (such as OpenRouter) for
+  embedding and question-answering operations.
 - AWS credentials and permissions only if you use S3.
 
 ## 5. Install and configure
@@ -110,13 +112,20 @@ If `.venv` already exists, activate it and install the requirements instead of
 creating it again. If `.env` already exists, do not overwrite it with the copy
 command.
 
-Open the root `.env` file and set:
+Open the root `.env` file and configure your model provider. For OpenRouter,
+use your OpenRouter key as `OPENAI_API_KEY` (the application uses LangChain's
+OpenAI-compatible client):
 
 ```dotenv
-OPENAI_API_KEY=your-real-key
-OPENAI_MODEL=gpt-4o-mini
-OPENAI_EMBEDDING_MODEL=text-embedding-3-small
+OPENAI_API_KEY=your-openrouter-key
+OPENAI_API_BASE=https://openrouter.ai/api/v1
+OPENAI_MODEL=prime-intellect/intellect-4
+OPENAI_EMBEDDING_MODEL=openai/text-embedding-3-small
 ```
+
+Choose chat and embedding model IDs supported by your provider. This application
+makes synchronous chat requests, so do not select a batch-only model. For direct
+OpenAI use, omit `OPENAI_API_BASE` and use the model IDs supported by OpenAI.
 
 Do not put a real key in `.env.example`, source code, or a commit. `.env` is
 ignored by Git. If a key has been exposed in a shared file or repository, revoke
@@ -168,8 +177,9 @@ Set-Location .\frontend
 npm run dev
 ```
 
-Open the local URL printed by Vite (normally `http://127.0.0.1:5173`). Keep both
-terminals running while using the app.
+Open the local URL printed by Vite (normally `http://127.0.0.1:5173`). In
+development, Vite proxies `/api` requests to the backend at
+`http://127.0.0.1:8000`; keep both terminals running while using the app.
 
 ### Browser workflow
 
@@ -273,11 +283,12 @@ an error rather than silently becoming searchable documents.
 
 ### Generate documentation
 
-The **Generate document** action analyzes the selected source-code file with the
-configured LLM and displays a clean explanation preview. Users can then download
-that generated documentation as PDF or DOCX. This is separate from ingestion:
-the raw uploaded source files remain the RAG knowledge base. Generation analyzes
-up to the first 50,000 characters of a source file; longer files are marked as
+The **Generate document** action analyzes one or more selected source-code files
+with the configured LLM and displays a formatted Markdown preview. For multiple
+files, it combines the per-file documentation into one document. Users can
+download the result as PDF or DOCX. This is separate from ingestion: the raw
+uploaded source files remain the RAG knowledge base. Generation analyzes up to
+the first 50,000 characters of each source file; longer files are marked as
 truncated in the generated document.
 
 ### `embed_documents`
@@ -352,7 +363,7 @@ routes:
 | `POST /api/ingest/upload` | Multipart `files` (one or more) | Document and chunk counts |
 | `POST /api/ingest/s3` | JSON `{"bucket": "...", "prefix": "..."}` | Document and chunk counts |
 | `POST /api/query` | JSON `{"question": "..."}` | `{"answer": "..."}` |
-| `POST /api/documents/generate` | Multipart source-code `file` | Generated documentation preview |
+| `POST /api/documents/generate` | Multipart source-code `files` (up to 20; legacy single `file` also accepted) | Combined generated documentation preview |
 | `POST /api/documents/export` | JSON documentation and `output_format` | Downloadable PDF or DOCX |
 | `POST /api/documents/convert` | Multipart `file` and `output_format` | Downloadable file response |
 
@@ -372,16 +383,17 @@ The web server allows browser requests from the local Vite development origins
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `OPENAI_API_KEY` | None | Required for embedding and question-answering requests |
-| `OPENAI_MODEL` | `gpt-4o-mini` | Chat model |
-| `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | Used for document and query vectors |
+| `OPENAI_API_BASE` | Provider default | Optional OpenAI-compatible API base URL (for example, OpenRouter) |
+| `OPENAI_MODEL` | `gpt-4o-mini` | Chat model; use the provider's model ID |
+| `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | Embedding model for document and query vectors |
 | `VECTOR_STORE_PATH` | `vector_store` | Local FAISS persistence directory; set in the backend process environment before startup |
 | `AWS_PROFILE` | boto3 default | Optional AWS profile |
 | `AWS_DEFAULT_REGION` | AWS/boto3 default | Optional AWS region |
 
-The root `.env.example` documents the OpenAI and optional AWS variables. Keep
-actual credentials in `.env` or your machine's credential manager, never in the
-example file. Set `VECTOR_STORE_PATH` in the shell that launches the app so it
-is present when the Python module initializes.
+The root `.env.example` shows OpenRouter-compatible settings and optional AWS
+variables. Keep actual credentials in `.env` or your machine's credential
+manager, never in the example file. Set `VECTOR_STORE_PATH` in the shell that
+launches the app so it is present when the Python module initializes.
 
 ## 13. Project file map
 
@@ -473,6 +485,18 @@ are not required by the test suite.
 
 Create the root `.env` from `.env.example`, add a valid key, then restart the
 backend. The key must be available to the backend process.
+
+### The configured model provider rejects the API key
+
+Check that `OPENAI_API_KEY` is a valid, complete key for the provider configured
+by `OPENAI_API_BASE`. For OpenRouter, use the key from OpenRouter and
+`https://openrouter.ai/api/v1`. Confirm the backend is loading the root `.env`
+and restart it after changes. Never share the key in screenshots or messages.
+
+### The model provider returns `402`
+
+Chat requests cap generated output at 4,096 tokens. If the provider still returns
+`402`, add credits to the provider account or choose a lower-cost model.
 
 ### The browser says it cannot reach the API
 
