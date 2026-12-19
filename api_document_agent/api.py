@@ -12,7 +12,7 @@ from openai import APIStatusError, AuthenticationError
 from starlette.background import BackgroundTask
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from api_document_agent.conversion import (
     convert_document,
@@ -44,21 +44,32 @@ app.add_middleware(
 class S3IngestRequest(BaseModel):
     """S3 bucket and optional prefix to ingest."""
 
-    bucket: str = Field(min_length=1, max_length=255)
+    bucket: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+    ]
     prefix: str = Field(default="", max_length=1024)
 
 
 class QueryRequest(BaseModel):
     """User question sent to the RAG agent."""
 
-    question: str = Field(min_length=1, max_length=4000)
+    question: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
+    ]
 
 
 class DocumentationExportRequest(BaseModel):
     """Generated documentation to export as a downloadable file."""
 
-    filename: str = Field(min_length=1, max_length=255)
-    documentation: str = Field(min_length=1, max_length=200000)
+    filename: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+    ]
+    documentation: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=200000
+        ),
+    ]
     output_format: Literal["pdf", "docx"]
 
 

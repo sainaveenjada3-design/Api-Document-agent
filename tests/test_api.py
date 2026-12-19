@@ -27,6 +27,31 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(set(response.json()), {"ok", "indexed"})
         self.assertTrue(response.json()["ok"])
 
+    def test_query_rejects_whitespace_only_questions(self) -> None:
+        response = self.client.post("/api/query", json={"question": "   "})
+
+        self.assertEqual(response.status_code, 422)
+
+    def test_s3_ingest_rejects_whitespace_only_bucket_names(self) -> None:
+        response = self.client.post(
+            "/api/ingest/s3",
+            json={"bucket": "   ", "prefix": ""},
+        )
+
+        self.assertEqual(response.status_code, 422)
+
+    def test_document_export_rejects_whitespace_only_content(self) -> None:
+        response = self.client.post(
+            "/api/documents/export",
+            json={
+                "filename": "api.md",
+                "documentation": "   ",
+                "output_format": "pdf",
+            },
+        )
+
+        self.assertEqual(response.status_code, 422)
+
     def test_upload_conversion_returns_a_pdf(self) -> None:
         pdf = io.BytesIO()
         canvas.Canvas(pdf).save()

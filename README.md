@@ -8,6 +8,8 @@ LangGraph workflow.
 
 This guide covers setup, how each component works, how to run it, configuration,
 API routes, file formats, tests, and current limitations.
+For a detailed startup-to-response walkthrough, see
+[README_CODE_FLOW.md](./README_CODE_FLOW.md).
 
 ## 1. What the application does
 
@@ -88,6 +90,52 @@ embedding requests on the server side.
   chain.
 - **pypdf, python-docx, PyYAML, and Python's JSON library:** parse source files.
 - **ReportLab and python-docx:** create PDF and DOCX exports.
+
+### Libraries
+
+| Area | Libraries | What they do |
+| --- | --- | --- |
+| HTTP API and configuration | FastAPI, Uvicorn, Pydantic, python-multipart, python-dotenv | Define and validate HTTP requests, accept file uploads, serve the API, and load `.env` settings |
+| Workflow and model clients | LangGraph, LangChain, langchain-openai, OpenAI Python SDK (`openai`) | Route workflow operations, represent documents, split text, and call OpenAI-compatible chat and embedding APIs |
+| Retrieval | faiss-cpu, langchain-community | Store document vectors locally and retrieve similar passages |
+| Input and export formats | boto3, pypdf, python-docx, PyYAML, ReportLab | Read S3 objects, parse supported documents, and create PDF/DOCX output |
+| Frontend | React, React DOM, Vite, `@vitejs/plugin-react`, lucide-react | Build the browser interface, development server, and icons |
+| Python standard library | argparse, json, pathlib, tempfile | Provide CLI parsing, JSON handling, paths, and temporary files |
+
+### Core concepts
+
+- **RAG (retrieval-augmented generation):** source documents are parsed, split
+  into overlapping chunks, and embedded. FAISS retrieves the five closest
+  passages for a question; the chat model answers using those passages.
+- **LangGraph workflow:** a `StateGraph` routes ingestion, question-answering,
+  and document download to distinct nodes. The query path retrieves once and
+  then answers; it is not an autonomous tool-calling loop.
+- **Embeddings and vector search:** embeddings represent text as vectors so
+  FAISS can find passages relevant to a question.
+- **Source-code documentation:** a separate model call analyzes selected code
+  files and produces Markdown for preview and PDF/DOCX export. It does not
+  replace the source files used by the knowledge base.
+- **Validation at boundaries:** Pydantic validates request fields, while the
+  API checks uploaded file types, sizes, and counts. Parsers and converters
+  validate supported formats and output types.
+
+### Key functions and entry points
+
+These are the main workflow functions, grouped by the file that defines them:
+
+| File | Functions | Purpose |
+| --- | --- | --- |
+| `main.py` | `_parser()`, `main()` | Define CLI commands and run ingestion, queries, or downloads |
+| `api_document_agent/api.py` | `health()`, `ingest_uploads()`, `ingest_s3()`, `query_documents()`, `generate_documentation()`, `export_generated_document()`, `convert_upload()` | Implement the HTTP API endpoints; `_read_upload()` and `_raise_http_error()` validate uploads and map errors |
+| `api_document_agent/graph.py` | `build_graph()`, `_route_request()`, `_load_documents()`, `_parse_documents()`, `_embed_documents()`, `_query_agent()`, `_download_document()` | Build and execute the LangGraph workflow |
+| `api_document_agent/loaders.py` | `is_supported_document()`, `is_source_code_file()`, `load_local_folder()`, `load_s3_documents()`, `load_s3_object()` | Recognize supported inputs and load local or S3 files |
+| `api_document_agent/parsing.py` | `parse_source()` | Extract searchable text from a supported source file |
+| `api_document_agent/vector_store.py` | `build_vector_store()`, `load_vector_store()`, `retrieve_context()` | Split and embed documents, persist FAISS, and retrieve relevant passages |
+| `api_document_agent/conversion.py` | `generate_source_documentation()`, `convert_document()`, `export_documentation()`, `resolve_source()`, `download_document()` | Generate code documentation and convert, export, or download documents |
+| `api_document_agent/llm.py` | `require_api_key()`, `create_chat_model()` | Validate model configuration and create the shared chat client |
+| `api_document_agent/tools.py` | `rag_query_tool()` | Expose retrieval as a LangChain tool |
+| `frontend/src/api.js` | `getHealth()`, `ingestFiles()`, `ingestS3()`, `askQuestion()`, `generateDocumentation()`, `downloadGeneratedDocumentation()`, `convertDocument()` | Call the backend endpoints from the browser |
+| `frontend/src/App.jsx` | `handleIngest()`, `handleAsk()`, `handleGenerateDocumentation()`, `handleDownloadDocumentation()`, `renderMarkdownContent()`, `triggerDownload()` | Handle primary UI actions, render Markdown, and download generated files |
 
 ## 4. Requirements
 

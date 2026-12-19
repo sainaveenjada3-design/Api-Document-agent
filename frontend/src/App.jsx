@@ -553,6 +553,7 @@ function App() {
               <input
                 aria-label="Ask a question about your API"
                 placeholder={indexed ? "Ask a question about your API..." : "Add and index documentation to ask questions"}
+                maxLength={4000}
                 value={question}
                 onChange={(event) => setQuestion(event.target.value)}
                 disabled={asking}
@@ -621,9 +622,9 @@ function App() {
                 ) : (
                   <div className="s3-fields">
                     <label htmlFor="bucket">Bucket name</label>
-                    <input id="bucket" placeholder="my-api-documentation" value={bucket} onChange={(event) => setBucket(event.target.value)} />
+                    <input id="bucket" placeholder="my-api-documentation" maxLength={255} value={bucket} onChange={(event) => setBucket(event.target.value)} />
                     <label htmlFor="prefix">Folder path <span>(optional)</span></label>
-                    <input id="prefix" placeholder="docs/openapi/" value={prefix} onChange={(event) => setPrefix(event.target.value)} />
+                    <input id="prefix" placeholder="docs/openapi/" maxLength={1024} value={prefix} onChange={(event) => setPrefix(event.target.value)} />
                     <div className="s3-note"><KeyRound size={13} /> Uses AWS credentials configured on the backend.</div>
                   </div>
                 )}
