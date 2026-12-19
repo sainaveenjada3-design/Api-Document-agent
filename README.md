@@ -54,7 +54,7 @@ CLI (main.py) ---> LangGraph workflow <--- FastAPI (api_document_agent.api)
                          |
           +--------------+-----------------+
           |                                |
-   Local folder or S3                 Query agent
+   Local folder or S3                 RAG answer flow
           |                                |
    Parse document text             RAG retrieval tool
           |                                |
@@ -78,11 +78,11 @@ embedding requests on the server side.
 - **LangGraph:** routes ingest, question, and download operations through graph
   nodes.
 - **LangChain:** document representation, text splitting, embeddings, vector
-  store integration, and agent tools.
-- **LangGraph ReAct agent:** decides when to call the retrieval tool while
-  answering a question.
-- **OpenAI:** supplies chat completions and text embeddings. You provide the API
-  key.
+  store integration, and the RAG retrieval tool.
+- **Deterministic RAG query flow:** retrieves relevant passages once, then
+  sends the question and retrieved context to the configured chat model.
+- **OpenAI-compatible provider:** supplies chat completions and text embeddings.
+  You provide the API key.
 - **FAISS:** local vector similarity index and document store.
 - **boto3:** reads documents from Amazon S3 using the usual AWS credential
   chain.
@@ -94,7 +94,7 @@ embedding requests on the server side.
 - Python 3.10 or later (the project has been run with Python 3.13).
 - Node.js 18 or later and npm (Node 22 is recommended for current Vite releases).
 - An OpenAI or OpenAI-compatible provider API key (such as OpenRouter) for
-  embedding and question-answering operations.
+  embeddings, question answering, and generated source-code documentation.
 - AWS credentials and permissions only if you use S3.
 
 ## 5. Install and configure
@@ -188,9 +188,13 @@ development, Vite proxies `/api` requests to the backend at
 2. Click **Add to knowledge base**. The backend parses and embeds the documents
    and reports the number of documents and searchable chunks.
 3. Ask a question in the chat. The answer is generated from the current FAISS
-   index.
-4. To convert a local document, choose it under **Export a document**, select
-   PDF or DOCX, and click **Export**.
+   index. Greetings receive a short response without querying the index.
+4. To generate documentation, select one or more uploaded source-code files in
+   **Generate & download docs**, click **Generate document**, then download the
+   preview as PDF or DOCX.
+
+The browser UI does not provide a separate file-conversion picker. To convert
+other supported documents, use the CLI or the `/api/documents/convert` endpoint.
 
 The browser upload endpoint allows up to 20 files per request and 20 MB per file.
 S3 ingestion uses credentials configured for the backend, not credentials
@@ -312,23 +316,22 @@ first, then ask a language model to form an answer using that context.
 
 The question branch proceeds as follows:
 
-1. The `query_agent` node checks that `OPENAI_API_KEY` exists and creates the
-   configured chat model with temperature 0.
-2. A LangGraph ReAct agent receives the question and a system prompt requiring
-   it to retrieve evidence, cite source filenames when possible, and avoid
-   inventing undocumented behavior.
-3. The agent calls `rag_query_tool`.
-4. The retrieval tool embeds the question using the configured embedding model
+1. The `query_agent` node handles common greetings directly without retrieval.
+2. For other questions, it checks that `OPENAI_API_KEY` exists and calls
+   `rag_query_tool` once.
+3. The retrieval tool embeds the question using the configured embedding model
    and asks FAISS for the five most similar chunks.
-5. Retrieved passages are labeled with their source filename and returned to the
-   agent.
-6. The agent forms the final answer. The UI displays the answer in the
-   conversation.
+4. Retrieved passages are labeled with their source filename and passed,
+   together with the current question and system prompt, to the configured chat
+   model.
+5. The model forms an answer grounded in those passages. The UI displays it in
+   the conversation.
 
 The answer depends on the quality and coverage of the ingested documents and
 the retrieved passages. Check important API behavior against the cited source.
-Chat history is held in the current browser page; it is not a persistent
-conversation database.
+Only the current question is sent to the model; earlier messages shown in the
+browser are not included as conversation context. Chat history is held in the
+current browser page and is not a persistent conversation database.
 
 ## 10. LangGraph workflow
 
@@ -347,10 +350,10 @@ The graph state is a typed dictionary defined in
 `api_document_agent/models.py`. Nodes return updates to the state, such as
 loaded sources, parsed documents, chunk counts, answers, or output paths.
 
-The chat agent only receives `rag_query_tool` as its ReAct tool. Local/S3
-loading and file downloading are graph nodes and are also exposed as LangChain
-tools in `api_document_agent/tools.py` for reuse; the chat agent does not
-autonomously choose an S3 source or a download action.
+The query node is a deterministic retrieve-then-answer flow, not an autonomous
+tool-calling agent. `api_document_agent/tools.py` exposes only
+`rag_query_tool`; local/S3 loading and file downloading are called directly by
+their graph nodes.
 
 ## 11. HTTP API reference
 
@@ -364,7 +367,7 @@ routes:
 | `POST /api/ingest/s3` | JSON `{"bucket": "...", "prefix": "..."}` | Document and chunk counts |
 | `POST /api/query` | JSON `{"question": "..."}` | `{"answer": "..."}` |
 | `POST /api/documents/generate` | Multipart source-code `files` (up to 20; legacy single `file` also accepted) | Combined generated documentation preview |
-| `POST /api/documents/export` | JSON documentation and `output_format` | Downloadable PDF or DOCX |
+| `POST /api/documents/export` | JSON `filename`, `documentation`, and `output_format` | Downloadable PDF or DOCX |
 | `POST /api/documents/convert` | Multipart `file` and `output_format` | Downloadable file response |
 
 Example question request:
@@ -382,7 +385,7 @@ The web server allows browser requests from the local Vite development origins
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | None | Required for embedding and question-answering requests |
+| `OPENAI_API_KEY` | None | Required for embeddings, question answering, and generated source-code documentation |
 | `OPENAI_API_BASE` | Provider default | Optional OpenAI-compatible API base URL (for example, OpenRouter) |
 | `OPENAI_MODEL` | `gpt-4o-mini` | Chat model; use the provider's model ID |
 | `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | Embedding model for document and query vectors |
@@ -402,11 +405,12 @@ launches the app so it is present when the Python module initializes.
 ├── api_document_agent/
 │   ├── api.py             FastAPI endpoints for the React app
 │   ├── conversion.py      Source-code documentation generation and PDF/DOCX export
-│   ├── graph.py           LangGraph state machine and ReAct query agent
+│   ├── graph.py           LangGraph workflow and deterministic RAG query flow
+│   ├── llm.py             Shared chat-model setup and API-key validation
 │   ├── loaders.py         Local folder and S3 loaders
 │   ├── models.py          SourceFile and graph state types
 │   ├── parsing.py         PDF, DOCX, Markdown, JSON, YAML and TXT extraction
-│   ├── tools.py           LangChain loader, RAG and download tools
+│   ├── tools.py           LangChain RAG retrieval tool
 │   └── vector_store.py    Chunking, OpenAI embeddings, FAISS persistence/search
 ├── frontend/
 │   ├── src/
@@ -438,8 +442,9 @@ conversion:
 - PDF files with no text layer cannot be parsed without OCR.
 - If the source already has the requested format, its bytes are copied as-is.
 
-The browser export UI converts a file selected in the browser. The CLI can also
-download or convert an S3 object.
+The CLI can download or convert local and S3 documents. The HTTP API also
+supports uploading a document for conversion; the browser interface's download
+workflow is for generated source-code documentation.
 
 ## 15. Security and deployment notes
 
@@ -448,8 +453,9 @@ download or convert an S3 object.
 - Keep the backend bound to `127.0.0.1` for local use. Do not expose it directly
   to the internet or a shared network without adding authentication, HTTPS,
   request limits, and appropriate access controls.
-- The API key remains on the backend, but prompts and document text used for
-  embeddings/answers are sent to the configured OpenAI service.
+- The API key remains on the backend, but prompts and document/source text used
+  for embeddings, answers, and documentation generation are sent to the
+  configured model provider.
 - S3 requests use the backend's AWS identity and permissions.
 - FAISS's local docstore uses pickle deserialization. Only load an index created
   and stored by this application in a trusted directory.
@@ -467,7 +473,7 @@ Run the Python tests from the repository root:
 python -m unittest discover -s tests -v
 ```
 
-Build and type-check the frontend:
+Build the frontend for production:
 
 ```powershell
 Set-Location .\frontend
@@ -475,9 +481,10 @@ npm ci
 npm run build
 ```
 
-The Python tests cover document parsing, PDF/DOCX conversion, graph download
-routing, health checks, and HTTP conversion responses. Live OpenAI and S3 calls
-are not required by the test suite.
+The Python tests cover document parsing, PDF/DOCX conversion and export,
+source-documentation generation requests, greeting and retrieve-then-answer
+behavior, graph download routing, health checks, and HTTP error handling. Live
+model-provider and S3 calls are not required by the test suite.
 
 ## 17. Troubleshooting
 
@@ -573,8 +580,6 @@ Frontend terminal:
 Set-Location .\frontend
 npm run dev
 ```
-Copy-Item .env.example .env
-notepad .env
 
 Open `http://127.0.0.1:5173`. The API documentation is at
 `http://127.0.0.1:8000/docs`.
@@ -685,7 +690,7 @@ python -m unittest discover -s tests -v
 python -m pip check
 ```
 
-Frontend type-check and production build:
+Frontend production build:
 
 ```powershell
 Set-Location .\frontend
