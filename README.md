@@ -440,6 +440,8 @@ The web server allows browser requests from the local Vite development origins
 | `VECTOR_STORE_PATH` | `vector_store` | Local FAISS persistence directory; set in the backend process environment before startup |
 | `AWS_PROFILE` | boto3 default | Optional AWS profile |
 | `AWS_DEFAULT_REGION` | AWS/boto3 default | Optional AWS region |
+| `VITE_API_BASE_URL` | `http://127.0.0.1:8000` | Optional frontend API base URL; takes precedence over `VITE_API_URL` |
+| `VITE_API_URL` | None | Legacy fallback frontend API base URL |
 
 The root `.env.example` shows OpenRouter-compatible settings and optional AWS
 variables. Keep actual credentials in `.env` or your machine's credential
