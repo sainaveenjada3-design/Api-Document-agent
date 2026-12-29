@@ -22,13 +22,13 @@ import {
 
 import {
   askQuestion,
-  convertDocument,
   downloadGeneratedDocumentation,
   generateDocumentation,
   getHealth,
   ingestFiles,
   ingestS3,
 } from "./api";
+import { renderMarkdownContent } from "./markdownRenderer";
 
 const sourceCodeExtensions = [
   ".bash", ".c", ".cpp", ".cs", ".css", ".go", ".h", ".hpp", ".html",
@@ -51,215 +51,6 @@ function isSourceCodeFile(filename) {
   return extension !== undefined && sourceCodeExtensions.includes(extension);
 }
 
-function renderInlineMarkdown(text, keyPrefix) {
-  return text
-    .split(/(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_)/g)
-    .map((part, index) => {
-      const key = `${keyPrefix}-${index}`;
-      if (part.startsWith("`") && part.endsWith("`")) {
-        return <code className="answer-inline-code" key={key}>{part.slice(1, -1)}</code>;
-      }
-      if (
-        (part.startsWith("**") && part.endsWith("**")) ||
-        (part.startsWith("__") && part.endsWith("__"))
-      ) {
-        return <strong key={key}>{part.slice(2, -2)}</strong>;
-      }
-      if (
-        (part.startsWith("*") && part.endsWith("*")) ||
-        (part.startsWith("_") && part.endsWith("_"))
-      ) {
-        return <em key={key}>{part.slice(1, -1)}</em>;
-      }
-      return part;
-    });
-}
-
-function parseTableRow(line) {
-  const trimmed = line.trim();
-  if (!trimmed.includes("|")) return [];
-  return trimmed
-    .replace(/^\|/, "")
-    .replace(/\|$/, "")
-    .split("|")
-    .map((cell) => cell.trim());
-}
-
-function renderMarkdownTable(header, separator, rows, key) {
-  const alignments = separator.map((cell) =>
-    cell.startsWith(":") && cell.endsWith(":")
-      ? "center"
-      : cell.endsWith(":")
-        ? "right"
-        : "left",
-  );
-  return (
-    <div className="answer-table-wrap" key={key}>
-      <table className="answer-table">
-        <thead>
-          <tr>
-            {header.map((cell, cellIndex) => (
-              <th
-                key={`${key}-heading-${cellIndex}`}
-                style={{ textAlign: alignments[cellIndex] }}
-              >
-                {renderInlineMarkdown(cell, `${key}-heading-${cellIndex}`)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, rowIndex) => (
-            <tr key={`${key}-row-${rowIndex}`}>
-              {header.map((_, cellIndex) => (
-                <td
-                  key={`${key}-row-${rowIndex}-cell-${cellIndex}`}
-                  style={{ textAlign: alignments[cellIndex] }}
-                >
-                  {renderInlineMarkdown(
-                    row[cellIndex] ?? "",
-                    `${key}-row-${rowIndex}-cell-${cellIndex}`,
-                  )}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function renderMarkdownText(text, partIndex, headingOffset) {
-  const lines = text.split(/\r?\n/);
-  const elements = [];
-  let paragraph = [];
-  let lineIndex = 0;
-
-  function flushParagraph() {
-    if (!paragraph.length) return;
-    const key = `text-${partIndex}-${elements.length}`;
-    elements.push(
-      <p className="answer-paragraph" key={key}>
-        {renderInlineMarkdown(paragraph.join(" "), key)}
-      </p>,
-    );
-    paragraph = [];
-  }
-
-  while (lineIndex < lines.length) {
-    const line = lines[lineIndex].trim();
-    if (!line) {
-      flushParagraph();
-      lineIndex += 1;
-      continue;
-    }
-
-    const heading = line.match(/^(#{1,3})\s+(.+)$/);
-    if (heading) {
-      flushParagraph();
-      const key = `text-${partIndex}-${elements.length}`;
-      const Heading = `h${Math.min(6, heading[1].length + headingOffset)}`;
-      elements.push(
-        <Heading className="answer-heading" key={key}>
-          {renderInlineMarkdown(heading[2], key)}
-        </Heading>,
-      );
-      lineIndex += 1;
-      continue;
-    }
-
-    if (/^(---|\*\*\*|___)\s*$/.test(line)) {
-      flushParagraph();
-      elements.push(
-        <hr className="answer-rule" key={`text-${partIndex}-${elements.length}`} />,
-      );
-      lineIndex += 1;
-      continue;
-    }
-
-    const header = parseTableRow(line);
-    const separator =
-      lineIndex + 1 < lines.length ? parseTableRow(lines[lineIndex + 1]) : [];
-    if (
-      header.length > 0 &&
-      header.length === separator.length &&
-      separator.every((cell) => /^:?-{3,}:?$/.test(cell))
-    ) {
-      flushParagraph();
-      const rows = [];
-      lineIndex += 2;
-      while (
-        lineIndex < lines.length &&
-        lines[lineIndex].trim() &&
-        lines[lineIndex].includes("|")
-      ) {
-        rows.push(parseTableRow(lines[lineIndex]));
-        lineIndex += 1;
-      }
-      elements.push(
-        renderMarkdownTable(
-          header,
-          separator,
-          rows,
-          `text-${partIndex}-${elements.length}`,
-        ),
-      );
-      continue;
-    }
-
-    const unorderedItem = /^[-*]\s+(.+)$/.exec(line);
-    const orderedItem = /^\d+\.\s+(.+)$/.exec(line);
-    if (unorderedItem || orderedItem) {
-      flushParagraph();
-      const isOrdered = Boolean(orderedItem);
-      const items = [];
-      while (lineIndex < lines.length) {
-        const itemLine = lines[lineIndex].trim();
-        const match = isOrdered
-          ? /^\d+\.\s+(.+)$/.exec(itemLine)
-          : /^[-*]\s+(.+)$/.exec(itemLine);
-        if (!match) break;
-        items.push(match[1]);
-        lineIndex += 1;
-      }
-      const key = `text-${partIndex}-${elements.length}`;
-      const List = isOrdered ? "ol" : "ul";
-      elements.push(
-        <List className="answer-list" key={key}>
-          {items.map((item, itemIndex) => (
-            <li key={`${key}-${itemIndex}`}>
-              {renderInlineMarkdown(item, `${key}-${itemIndex}`)}
-            </li>
-          ))}
-        </List>,
-      );
-      continue;
-    }
-
-    paragraph.push(line);
-    lineIndex += 1;
-  }
-
-  flushParagraph();
-  return elements;
-}
-
-function renderMarkdownContent(text, headingOffset = 2) {
-  return text.split(/(```[\s\S]*?```)/g).flatMap((part, partIndex) => {
-    const codeBlock = part.match(/^```[^\r\n]*\r?\n([\s\S]*?)\r?\n?```$/);
-    if (codeBlock) {
-      return [
-        <pre className="answer-code" key={`code-${partIndex}`}>
-          <code>{codeBlock[1]}</code>
-        </pre>,
-      ];
-    }
-
-    return renderMarkdownText(part, partIndex, headingOffset);
-  });
-}
-
 function triggerDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -273,7 +64,6 @@ function App() {
   const [sourceMode, setSourceMode] = useState("upload");
   const [files, setFiles] = useState([]);
   const [selectedDocumentationFiles, setSelectedDocumentationFiles] = useState([]);
-  const [documentationSource, setDocumentationSource] = useState(null);
   const [bucket, setBucket] = useState("");
   const [prefix, setPrefix] = useState("");
   const [indexed, setIndexed] = useState(false);
@@ -289,7 +79,6 @@ function App() {
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
   const [exportFormat, setExportFormat] = useState("pdf");
-  const [exporting, setExporting] = useState(false);
   const [generatedDocumentation, setGeneratedDocumentation] = useState(null);
   const [generatingDocumentation, setGeneratingDocumentation] = useState(false);
   const [downloadingDocumentation, setDownloadingDocumentation] = useState(false);
@@ -351,36 +140,15 @@ function App() {
     }
   }
 
-  async function handleExport() {
-    const file = documentationSource;
-    if (!file) return;
-    setError("");
-    setExporting(true);
-    try {
-      const blob = await convertDocument(file, exportFormat);
-      triggerDownload(
-        blob,
-        `${file.name.replace(/\.[^.]+$/, "")}.${exportFormat}`,
-      );
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Couldn't export the file.");
-    } finally {
-      setExporting(false);
-    }
-  }
-
   async function handleGenerateDocumentation() {
-    const sources = selectedDocumentationFiles.length
-      ? selectedDocumentationFiles
-      : isSourceCodeFile(documentationSource?.name)
-        ? [documentationSource]
-        : [];
-    if (!sources.length) return;
+    if (!selectedDocumentationFiles.length) return;
     setError("");
     setGeneratedDocumentation(null);
     setGeneratingDocumentation(true);
     try {
-      setGeneratedDocumentation(await generateDocumentation(sources));
+      setGeneratedDocumentation(
+        await generateDocumentation(selectedDocumentationFiles),
+      );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Couldn't generate documentation.");
     } finally {
@@ -412,16 +180,8 @@ function App() {
     const selectedFiles = Array.from(fileList ?? []);
     setFiles(selectedFiles);
     setSelectedDocumentationFiles([]);
-    setDocumentationSource(null);
     setGeneratedDocumentation(null);
     setIngestMessage("");
-    setError("");
-  }
-
-  function updateDocumentationSource(fileList) {
-    setDocumentationSource(fileList?.[0] ?? null);
-    setSelectedDocumentationFiles([]);
-    setGeneratedDocumentation(null);
     setError("");
   }
 
@@ -431,7 +191,6 @@ function App() {
         ? current.filter((selected) => selected !== file)
         : [...current, file],
     );
-    setDocumentationSource(null);
     setGeneratedDocumentation(null);
     setError("");
   }
@@ -441,9 +200,7 @@ function App() {
   }
 
   const uploadedSourceFiles = files.filter((file) => isSourceCodeFile(file.name));
-  const canGenerateDocumentation =
-    selectedDocumentationFiles.length > 0 ||
-    isSourceCodeFile(documentationSource?.name);
+  const canGenerateDocumentation = selectedDocumentationFiles.length > 0;
 
   return (
     <div className="app-shell">
@@ -658,16 +415,6 @@ function App() {
                 <div><h2>Generate &amp; download docs</h2><p>Select one or more uploaded source files to create a document</p></div>
               </div>
               <div className="export-controls">
-                {/* <label className="export-file-button">
-                  <input
-                    type="file"
-                    accept={supportedFileAccept}
-                    disabled={generatingDocumentation || downloadingDocumentation || exporting}
-                    onChange={(event) => updateDocumentationSource(event.target.files)}
-                  />
-                  <span>{documentationSource?.name ?? "Choose a source file"}</span>
-                  <FolderOpen size={15} />
-                </label> */}
                 {uploadedSourceFiles.length > 0 ? (
                   <div className="uploaded-source-list">
                     <strong>Select uploaded source files</strong>
@@ -745,8 +492,8 @@ function App() {
                       </select>
                       <ChevronDown size={14} />
                     </div>
-                    <button className="export-button" type="button" disabled={!documentationSource || exporting} onClick={handleExport}>
-                      {exporting ? <LoaderCircle size={15} className="spin" /> : <ArrowDownToLine size={15} />}
+                    <button className="export-button" type="button" disabled>
+                      <ArrowDownToLine size={15} />
                       Export
                     </button>
                   </div>

@@ -179,8 +179,3 @@ def download_document(source: str, destination: str, output_format: str) -> str:
         copyfile_path.write_bytes(loaded.content)
         return str(copyfile_path)
     return convert_document(loaded, destination, target_format)
-
-
-def convert_local_document(source_path: str, destination: str, output_format: str) -> str:
-    """Convert a local document; exposed separately as a LangChain tool."""
-    return convert_document(resolve_source(source_path), destination, output_format)

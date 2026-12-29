@@ -134,7 +134,7 @@ These are the main workflow functions, grouped by the file that defines them:
 | `api_document_agent/conversion.py` | `generate_source_documentation()`, `convert_document()`, `export_documentation()`, `resolve_source()`, `download_document()` | Generate code documentation and convert, export, or download documents |
 | `api_document_agent/llm.py` | `require_api_key()`, `create_chat_model()` | Validate model configuration and create the shared chat client |
 | `api_document_agent/tools.py` | `rag_query_tool()` | Expose retrieval as a LangChain tool |
-| `frontend/src/api.js` | `getHealth()`, `ingestFiles()`, `ingestS3()`, `askQuestion()`, `generateDocumentation()`, `downloadGeneratedDocumentation()`, `convertDocument()` | Call the backend endpoints from the browser |
+| `frontend/src/api.js` | `getHealth()`, `ingestFiles()`, `ingestS3()`, `askQuestion()`, `generateDocumentation()`, `downloadGeneratedDocumentation()` | Call the backend endpoints from the browser |
 | `frontend/src/App.jsx` | `handleIngest()`, `handleAsk()`, `handleGenerateDocumentation()`, `handleDownloadDocumentation()`, `renderMarkdownContent()`, `triggerDownload()` | Handle primary UI actions, render Markdown, and download generated files |
 
 ## 4. Requirements

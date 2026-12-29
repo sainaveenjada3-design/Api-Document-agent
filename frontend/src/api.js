@@ -9,33 +9,35 @@ async function responseError(response, fallback) {
   return new Error(detail);
 }
 
-async function request(path, init) {
+async function fetchResponse(path, init, connectionError) {
   let response;
   try {
     response = await fetch(`${API_URL}${path}`, init);
   } catch {
-    throw new Error(
-      "Couldn't reach the API. Start the backend with `python -m uvicorn api_document_agent.api:app --reload --host 127.0.0.1 --port 8000`.",
-    );
+    throw new Error(connectionError);
   }
 
   if (!response.ok) {
     throw await responseError(response, `Request failed (${response.status})`);
   }
+  return response;
+}
+
+async function request(path, init) {
+  const response = await fetchResponse(
+    path,
+    init,
+    "Couldn't reach the API. Start the backend with `python -m uvicorn api_document_agent.api:app --reload --host 127.0.0.1 --port 8000`.",
+  );
   return response.json();
 }
 
 async function requestBlob(path, init) {
-  let response;
-  try {
-    response = await fetch(`${API_URL}${path}`, init);
-  } catch {
-    throw new Error("Couldn't reach the API. Check that the backend is running.");
-  }
-
-  if (!response.ok) {
-    throw await responseError(response, `Request failed (${response.status})`);
-  }
+  const response = await fetchResponse(
+    path,
+    init,
+    "Couldn't reach the API. Check that the backend is running.",
+  );
   return response.blob();
 }
 
@@ -89,15 +91,5 @@ export function downloadGeneratedDocumentation(
       documentation: generated.documentation,
       output_format: format,
     }),
-  });
-}
-
-export async function convertDocument(file, format) {
-  const form = new FormData();
-  form.append("file", file);
-  form.append("output_format", format);
-  return requestBlob("/api/documents/convert", {
-    method: "POST",
-    body: form,
   });
 }
