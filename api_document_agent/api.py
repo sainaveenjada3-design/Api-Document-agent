@@ -25,13 +25,24 @@ from api_document_agent.models import SourceFile
 from api_document_agent.vector_store import VECTOR_STORE_PATH
 
 
+import os
+
 load_dotenv()
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_UPLOAD_FILES = 20
-ALLOWED_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173"
+    ).split(",")
+    if origin.strip()
+]
 
 app = FastAPI(title="API Document Agent", version="1.0.0")
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
@@ -39,8 +50,6 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
-
-
 class S3IngestRequest(BaseModel):
     """S3 bucket and optional prefix to ingest."""
 
