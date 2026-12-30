@@ -1,4 +1,7 @@
-const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
+const API_URL =
+  import.meta.env.VITE_API_BASE_URL ??
+  import.meta.env.VITE_API_URL ??
+  "http://127.0.0.1:8001";
 async function responseError(response, fallback) {
   const body = await response.json().catch(() => null);
   const detail =
@@ -26,7 +29,7 @@ async function request(path, init) {
   const response = await fetchResponse(
     path,
     init,
-    "Couldn't reach the API. Start the backend with `python -m uvicorn api_document_agent.api:app --reload --host 127.0.0.1 --port 8000`.",
+    "Couldn't reach the API. Start the backend with `python -m uvicorn api_document_agent.api:app --reload --host 127.0.0.1 --port 8001`.",
   );
   return response.json();
 }

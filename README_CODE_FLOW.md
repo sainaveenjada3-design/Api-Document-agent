@@ -35,7 +35,7 @@ retrieval, and model calls; the browser never receives the model API key.
 4. The health-check effect in `App` calls `getHealth()` so the page can show
    whether an index already exists.
 5. [`frontend/vite.config.js:9`](./frontend/vite.config.js#L9) proxies
-   development requests under `/api` to `http://127.0.0.1:8000`.
+   development requests under `/api` to `http://127.0.0.1:8001`.
 
 ### Backend startup
 

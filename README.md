@@ -212,11 +212,11 @@ repository root.
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-python -m uvicorn api_document_agent.api:app --reload --host 127.0.0.1 --port 8000
+python -m uvicorn api_document_agent.api:app --reload --host 127.0.0.1 --port 8001
 ```
 
-The API is available at `http://127.0.0.1:8000`. Interactive API documentation
-is at `http://127.0.0.1:8000/docs`.
+The API is available at `http://127.0.0.1:8001`. Interactive API documentation
+is at `http://127.0.0.1:8001/docs`.
 
 ### Terminal 2: React development server
 
@@ -227,7 +227,7 @@ npm run dev
 
 Open the local URL printed by Vite (normally `http://127.0.0.1:5173`). In
 development, Vite proxies `/api` requests to the backend at
-`http://127.0.0.1:8000`; keep both terminals running while using the app.
+`http://127.0.0.1:8001`; keep both terminals running while using the app.
 
 ### Browser workflow
 
@@ -421,7 +421,7 @@ routes:
 Example question request:
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8000/api/query `
+curl.exe -X POST http://127.0.0.1:8001/api/query `
   -H "Content-Type: application/json" `
   -d '{"question":"How does authentication work?"}'
 ```
@@ -440,7 +440,7 @@ The web server allows browser requests from the local Vite development origins
 | `VECTOR_STORE_PATH` | `vector_store` | Local FAISS persistence directory; set in the backend process environment before startup |
 | `AWS_PROFILE` | boto3 default | Optional AWS profile |
 | `AWS_DEFAULT_REGION` | AWS/boto3 default | Optional AWS region |
-| `VITE_API_BASE_URL` | `http://127.0.0.1:8000` | Optional frontend API base URL; takes precedence over `VITE_API_URL` |
+| `VITE_API_BASE_URL` | `http://127.0.0.1:8001` | Optional frontend API base URL; takes precedence over `VITE_API_URL` |
 | `VITE_API_URL` | None | Legacy fallback frontend API base URL |
 
 The root `.env.example` shows OpenRouter-compatible settings and optional AWS
@@ -557,7 +557,7 @@ Chat requests cap generated output at 4,096 tokens. If the provider still return
 
 ### The browser says it cannot reach the API
 
-Check that the backend is running at `http://127.0.0.1:8000` and that the browser
+Check that the backend is running at `http://127.0.0.1:8001` and that the browser
 is using the local Vite origin. Check backend terminal output for Python
 exceptions. If using a custom frontend URL, update the API CORS allowed origins
 in `api_document_agent/api.py`.
@@ -621,7 +621,7 @@ Backend terminal:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-python -m uvicorn api_document_agent.api:app --reload --host 127.0.0.1 --port 8000
+python -m uvicorn api_document_agent.api:app --reload --host 127.0.0.1 --port 8001
 ```
 
 Frontend terminal:
@@ -632,7 +632,7 @@ npm run dev
 ```
 
 Open `http://127.0.0.1:5173`. The API documentation is at
-`http://127.0.0.1:8000/docs`.
+`http://127.0.0.1:8001/docs`.
 
 ### Ingest documentation with the CLI
 
@@ -695,20 +695,20 @@ python main.py download --help
 Check backend and index status:
 
 ```powershell
-curl.exe http://127.0.0.1:8000/api/health
+curl.exe http://127.0.0.1:8001/api/health
 ```
 
 Upload a local file to the backend for ingestion:
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8000/api/ingest/upload `
+curl.exe -X POST http://127.0.0.1:8001/api/ingest/upload `
   -F "files=@C:\Users\YourName\Documents\api-docs\openapi.yaml"
 ```
 
 Ingest an S3 bucket prefix:
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8000/api/ingest/s3 `
+curl.exe -X POST http://127.0.0.1:8001/api/ingest/s3 `
   -H "Content-Type: application/json" `
   -d '{"bucket":"my-api-docs","prefix":"openapi/"}'
 ```
@@ -716,7 +716,7 @@ curl.exe -X POST http://127.0.0.1:8000/api/ingest/s3 `
 Ask a question:
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8000/api/query `
+curl.exe -X POST http://127.0.0.1:8001/api/query `
   -H "Content-Type: application/json" `
   -d '{"question":"How does authentication work?"}'
 ```
@@ -724,7 +724,7 @@ curl.exe -X POST http://127.0.0.1:8000/api/query `
 Convert an uploaded file to PDF:
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8000/api/documents/convert `
+curl.exe -X POST http://127.0.0.1:8001/api/documents/convert `
   -F "file=@C:\Users\YourName\Documents\api-docs\guide.md" `
   -F "output_format=pdf" `
   -o .\downloads\guide.pdf
